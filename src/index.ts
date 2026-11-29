@@ -86,8 +86,7 @@ export default {
 
       console.log(
         `link ${code} ${counted ? "COUNTED" : handoff ? "handoff" : "ignored"} ` +
-          `in-app=${isInAppBrowser(ua)} sec-fetch-mode=${mode ?? "-"} ` +
-          `ua=${ua.slice(0, 80) || "-"}`,
+          `in-app=${isInAppBrowser(ua)} sec-fetch-mode=${mode ?? "-"}`,
       );
 
       const target = await db.resolveLink(env.DB, code, counted);
@@ -575,28 +574,42 @@ async function receiveEvent(
   const postbacks = extractPostbacks(payload);
   if (comments.length === 0 && storyReplies.length === 0 && postbacks.length === 0) {
     // A delivery we can't read is the one failure that looked exactly like
-    // success: 200 back to Meta, nothing logged, nothing sent. Print what did
-    // arrive so the field name it came under is visible.
+    // success: 200 back to Meta, nothing logged, nothing sent. Print the shape
+    // that arrived — field names and key names, never values, because the body
+    // holds commenters' words and usernames and logs outlive the retention
+    // window the privacy page promises.
     const fields = (payload.entry ?? [])
       .flatMap((e) => e.changes ?? [])
       .map((c) => c.field ?? "?");
+    const messagingKeys = (payload.entry ?? [])
+      .flatMap((e) => e.messaging ?? [])
+      .map((m) => `[${Object.keys(m ?? {}).join(", ")}]`);
     console.log(
-      `webhook carried nothing we act on — change fields: [${fields.join(", ")}] ` +
-        `body: ${JSON.stringify(payload).slice(0, 800)}`,
+      `webhook carried nothing we act on — object: ${payload.object ?? "?"}, ` +
+        `change fields: [${fields.join(", ")}]` +
+        (messagingKeys.length ? `, messaging keys: ${messagingKeys.join(" ")}` : ""),
     );
   }
 
   for (const comment of comments) {
-    console.log("comment", JSON.stringify(comment));
+    console.log(
+      `comment ${comment.commentId} on media ${comment.mediaId ?? "-"} for ${comment.igUserId}`,
+    );
     // Answer Meta immediately; they retry anything slow or non-200.
     ctx.waitUntil(handleComment(comment, env, host));
   }
   for (const reply of storyReplies) {
-    console.log("story reply", JSON.stringify(reply));
+    console.log(
+      `story reply ${reply.messageId} on story ${reply.storyId ?? "-"} ` +
+        `from ${reply.senderId} for ${reply.igUserId}`,
+    );
     ctx.waitUntil(handleStoryReply(reply, env, host));
   }
   for (const tap of postbacks) {
-    console.log("ice breaker tap", JSON.stringify(tap));
+    console.log(
+      `ice breaker tap ${tap.messageId} from ${tap.senderId} for ${tap.igUserId} ` +
+        `(campaign ${tap.campaignId})`,
+    );
     ctx.waitUntil(handlePostback(tap, env, host));
   }
   return new Response("ok");

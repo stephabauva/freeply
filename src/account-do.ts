@@ -213,7 +213,7 @@ export class AccountDO extends DurableObject<SendEnv> {
 
     if (result.ok) {
       const what = job.kind === "dm" ? "DM" : "private reply";
-      console.log(`sent ${what} to @${job.commenterUsername ?? job.commenterId}`);
+      console.log(`sent ${what} for comment ${job.commentId} (campaign ${job.campaignId})`);
       // Delivered, and a private reply is one-shot: drop the outbox row now,
       // before the public reply or the log write, so nothing can re-drain this
       // job and spend a second message on the same commenter.
