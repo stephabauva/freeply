@@ -295,6 +295,7 @@ export default {
           .slice(0, MAX_ICE_BREAKERS);
 
         const result = await publishIceBreakers(
+          igUserId,
           campaigns.map((c) => ({
             question: c.iceBreaker as string,
             payload: `${ICE_BREAKER_PREFIX}${c.id}`,
@@ -304,7 +305,7 @@ export default {
 
         // Also assert the webhook fields the taps arrive on. Publishing prompts
         // nobody can answer is the failure this whole feature is prone to.
-        const sub = await subscribeToComments(token);
+        const sub = await subscribeToComments(igUserId, token);
         if (!sub.ok) console.error("re-subscribe failed:", sub.error);
 
         console.log(
@@ -393,7 +394,7 @@ async function pickableMedia(env: Env, accounts: db.Account[]): Promise<db.Media
       const stale = db.cacheIsStale(await db.mediaCheckedAt(env.DB, account.igUserId));
       if (stale && !account.needsReconnect) {
         const token = await db.getAccountToken(env.DB, env.ENCRYPTION_KEY, account.igUserId);
-        const media = token ? await getRecentMedia(token, MEDIA_PICKER_LIMIT) : null;
+        const media = token ? await getRecentMedia(account.igUserId, token, MEDIA_PICKER_LIMIT) : null;
         if (media) await db.saveAccountMedia(env.DB, account.igUserId, media);
       }
       return db.listAccountMedia(env.DB, account.igUserId, MEDIA_PICKER_LIMIT);
@@ -465,7 +466,7 @@ async function handleAuthCallback(url: URL, env: Env): Promise<Response> {
 
   // Authorizing does not subscribe the account to webhooks. Without this the
   // connection looks complete and silently receives nothing.
-  const sub = await subscribeToComments(accessToken);
+  const sub = await subscribeToComments(userId, accessToken);
   if (!sub.ok) console.error("webhook subscription failed:", sub.error);
 
   await db.upsertAccount(env.DB, env.ENCRYPTION_KEY, {

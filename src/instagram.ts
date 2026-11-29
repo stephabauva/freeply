@@ -1,6 +1,16 @@
-const API_VERSION = "v23.0";
+const IG_API = "https://graph.instagram.com/v23.0";
+const FB_API = "https://graph.facebook.com/v27.0";
 const GRAPH_HOST = "https://graph.instagram.com";
 const OAUTH_HOST = "https://api.instagram.com";
+
+/** Instagram-login tokens start with "IG"; Unified-login system-user tokens ("EAA…") go to graph.facebook.com. */
+export function usesInstagramLogin(accessToken: string): boolean {
+  return accessToken.startsWith("IG");
+}
+
+function api(accessToken: string): string {
+  return usesInstagramLogin(accessToken) ? IG_API : FB_API;
+}
 
 /**
  * Meta's private-reply docs list only basic + manage_comments, but a token with
@@ -203,6 +213,7 @@ export const WEBHOOK_FIELDS = ["comments", "messages", "messaging_postbacks"] as
 export const ICE_BREAKER_PREFIX = "freeply:";
 
 export async function subscribeToComments(
+  igUserId: string,
   accessToken: string,
   fields: readonly string[] = WEBHOOK_FIELDS,
 ): Promise<{ ok: boolean; error?: string }> {
@@ -211,7 +222,7 @@ export async function subscribeToComments(
     access_token: accessToken,
   });
 
-  const res = await fetch(`${GRAPH_HOST}/${API_VERSION}/me/subscribed_apps`, {
+  const res = await fetch(`${api(accessToken)}/${igUserId}/subscribed_apps`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
@@ -249,13 +260,11 @@ export interface IceBreaker {
  * campaign save — the state that matters is on Meta's servers, not in D1, and
  * pretending otherwise would let the two drift silently.
  *
- * Host is graph.instagram.com to match every other call here. Meta documents the
- * Facebook-login variant against graph.facebook.com with ?platform=instagram and
- * says nothing about the Instagram-login one, so if this 404s that's the first
- * thing to change — the error is surfaced rather than swallowed for exactly that
- * reason.
+ * Unified login documents `/{ig-id}/messenger_profile` on graph.facebook.com
+ * with platform=instagram.
  */
 export async function publishIceBreakers(
+  igUserId: string,
   iceBreakers: readonly IceBreaker[],
   accessToken: string,
 ): Promise<SendResult> {
@@ -266,7 +275,8 @@ export async function publishIceBreakers(
 
   // Deleting the field is how you clear it; posting an empty array is rejected.
   if (callToActions.length === 0) {
-    const url = new URL(`${GRAPH_HOST}/${API_VERSION}/me/messenger_profile`);
+    const url = new URL(`${api(accessToken)}/${igUserId}/messenger_profile`);
+    url.searchParams.set("platform", "instagram");
     url.searchParams.set("fields", "ice_breakers");
     url.searchParams.set("access_token", accessToken);
     const res = await fetch(url, { method: "DELETE" });
@@ -276,7 +286,7 @@ export async function publishIceBreakers(
       : { ok: false, status: res.status, error: raw.slice(0, 300) };
   }
 
-  return post(`${GRAPH_HOST}/${API_VERSION}/me/messenger_profile`, accessToken, {
+  return post(`${api(accessToken)}/${igUserId}/messenger_profile`, accessToken, {
     platform: "instagram",
     ice_breakers: [{ locale: "default", call_to_actions: callToActions }],
   });
@@ -296,7 +306,7 @@ export interface Me {
 }
 
 export async function getMe(accessToken: string): Promise<Me | null> {
-  const url = new URL(`${GRAPH_HOST}/${API_VERSION}/me`);
+  const url = new URL(`${IG_API}/me`);
   url.searchParams.set("fields", "id,user_id,username");
   url.searchParams.set("access_token", accessToken);
 
@@ -334,11 +344,11 @@ export async function getMediaStats(
   mediaId: string,
   accessToken: string,
 ): Promise<MediaStats | null> {
-  const insightsUrl = new URL(`${GRAPH_HOST}/${API_VERSION}/${mediaId}/insights`);
+  const insightsUrl = new URL(`${api(accessToken)}/${mediaId}/insights`);
   insightsUrl.searchParams.set("metric", "reach,likes,comments,saved,shares");
   insightsUrl.searchParams.set("access_token", accessToken);
 
-  const metaUrl = new URL(`${GRAPH_HOST}/${API_VERSION}/${mediaId}`);
+  const metaUrl = new URL(`${api(accessToken)}/${mediaId}`);
   // thumbnail_url only exists on video; images put their preview in media_url.
   metaUrl.searchParams.set(
     "fields",
@@ -401,10 +411,11 @@ export async function getMediaStats(
 
 /** Most recent media IDs on the connected account, newest first. */
 export async function listRecentMedia(
+  igUserId: string,
   accessToken: string,
   limit: number,
 ): Promise<string[]> {
-  const url = new URL(`${GRAPH_HOST}/${API_VERSION}/me/media`);
+  const url = new URL(`${api(accessToken)}/${igUserId}/media`);
   url.searchParams.set("fields", "id");
   url.searchParams.set("limit", String(limit));
   url.searchParams.set("access_token", accessToken);
@@ -436,10 +447,11 @@ export interface MediaSummary {
  * that don't exist for a media type.
  */
 export async function getRecentMedia(
+  igUserId: string,
   accessToken: string,
   limit: number,
 ): Promise<MediaSummary[] | null> {
-  const url = new URL(`${GRAPH_HOST}/${API_VERSION}/me/media`);
+  const url = new URL(`${api(accessToken)}/${igUserId}/media`);
   // thumbnail_url only exists on video; images put their preview in media_url.
   url.searchParams.set(
     "fields",
@@ -500,7 +512,7 @@ export async function listRecentComments(
   limit: number,
 ): Promise<RecentComment[]> {
   const read = async (fields: string) => {
-    const url = new URL(`${GRAPH_HOST}/${API_VERSION}/${mediaId}/comments`);
+    const url = new URL(`${api(accessToken)}/${mediaId}/comments`);
     url.searchParams.set("fields", fields);
     url.searchParams.set("limit", String(limit));
     url.searchParams.set("access_token", accessToken);
@@ -577,7 +589,7 @@ export async function sendPrivateReply(
   text: string,
   accessToken: string,
 ): Promise<SendResult> {
-  return post(`${GRAPH_HOST}/${API_VERSION}/${igUserId}/messages`, accessToken, {
+  return post(`${api(accessToken)}/${igUserId}/messages`, accessToken, {
     recipient: { comment_id: commentId },
     message: { text },
   });
@@ -597,7 +609,7 @@ export async function sendMessage(
   text: string,
   accessToken: string,
 ): Promise<SendResult> {
-  return post(`${GRAPH_HOST}/${API_VERSION}/${igUserId}/messages`, accessToken, {
+  return post(`${api(accessToken)}/${igUserId}/messages`, accessToken, {
     recipient: { id: recipientId },
     message: { text },
   });
@@ -609,7 +621,7 @@ export async function replyToComment(
   text: string,
   accessToken: string,
 ): Promise<SendResult> {
-  return post(`${GRAPH_HOST}/${API_VERSION}/${commentId}/replies`, accessToken, {
+  return post(`${api(accessToken)}/${commentId}/replies`, accessToken, {
     message: text,
   });
 }

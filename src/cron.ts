@@ -154,7 +154,7 @@ export async function reconcile(env: Env): Promise<void> {
     }
 
     const campaigns = await db.activeCampaignsFor(env.DB, account.igUserId);
-    const mediaIds = await mediaToPoll(campaigns, token);
+    const mediaIds = await mediaToPoll(account.igUserId, campaigns, token);
     if (mediaIds.length === 0) continue;
 
     // One lookup per account instead of one per comment. The lookback runs a day
@@ -228,13 +228,13 @@ export async function reconcile(env: Env): Promise<void> {
  * campaign someone deliberately aimed at a post matters more than the newest
  * upload when the cap bites.
  */
-async function mediaToPoll(campaigns: db.Campaign[], token: string): Promise<string[]> {
+async function mediaToPoll(igUserId: string, campaigns: db.Campaign[], token: string): Promise<string[]> {
   const pinned = campaigns
     .map((c) => c.mediaId)
     .filter((id): id is string => id !== null);
 
   const accountWide = campaigns.some((c) => c.mediaId === null);
-  const recent = accountWide ? await listRecentMedia(token, MAX_MEDIA_PER_RUN) : [];
+  const recent = accountWide ? await listRecentMedia(igUserId, token, MAX_MEDIA_PER_RUN) : [];
 
   return [...new Set([...pinned, ...recent])].slice(0, MAX_MEDIA_PER_RUN);
 }
