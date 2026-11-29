@@ -1,6 +1,7 @@
 import type { Account, Campaign, Link, MediaItem, PostPerformance, Send } from "./db";
 import { htmlHeaders } from "./headers";
 import { MAX_ICE_BREAKERS } from "./instagram";
+import { DM_STYLE_DEFAULTS } from "./db";
 
 export function esc(s: unknown): string {
   return String(s ?? "")
@@ -106,6 +107,10 @@ form.inline { display: inline; }
   font-size: .84rem; color: var(--fg); line-height: 1.45; }
 .choice input { width: auto; margin-top: .2rem; flex: 0 0 auto; }
 .choice b { font-weight: 600; }
+
+form:has(input[name=dm_style][value=link]:checked) .bs { display: none; }
+form:not(:has(input[name=dm_style][value=button_follow]:checked)) .fs { display: none; }
+.preview { margin: .2rem 0 0; padding-left: .6rem; border-left: 2px solid var(--line); }
 
 .picker { max-height: 17rem; overflow-y: auto; border: 1px solid var(--line);
   border-radius: 8px; padding: .6rem .7rem; }
@@ -498,7 +503,20 @@ function campaignForm(
     storyReplies: editing?.storyReplies ?? false,
     iceBreaker: editing?.iceBreaker ?? "",
     igUserId: editing?.igUserId ?? "",
+    dmStyle: editing?.dmStyle ?? "link",
+    buttonLabel: editing ? (editing.buttonLabel ?? "") : DM_STYLE_DEFAULTS.buttonLabel,
+    cardTitle: editing ? (editing.cardTitle ?? "") : DM_STYLE_DEFAULTS.cardTitle,
+    cardSubtitle: editing ? (editing.cardSubtitle ?? "") : DM_STYLE_DEFAULTS.cardSubtitle,
+    cardButtonLabel: editing ? (editing.cardButtonLabel ?? "") : DM_STYLE_DEFAULTS.cardButtonLabel,
+    cardImageUrl: editing?.cardImageUrl ?? "",
+    followPrompt: editing ? (editing.followPrompt ?? "") : DM_STYLE_DEFAULTS.followPrompt,
+    followButtonLabel: editing ? (editing.followButtonLabel ?? "") : DM_STYLE_DEFAULTS.followButtonLabel,
   };
+  const styleRadio = (value: string, body: string) =>
+    `<label><input type="radio" name="dm_style" value="${value}"${
+      v.dmStyle === value ? " checked" : ""
+    }>
+          <span>${body}</span></label>`;
   const currentLink = editing?.linkId
     ? links.find((l) => l.id === editing.linkId)
     : undefined;
@@ -583,19 +601,83 @@ function campaignForm(
              </label>`
           : ""
       }
+      <label>DM style</label>
+      <div class="choice">
+        ${styleRadio(
+          "link",
+          `<b>Link straight away</b> (default) — the first DM carries the text and the link.
+          Simplest; for non-followers the link only turns tappable after they tap Accept.`,
+        )}
+        ${styleRadio(
+          "button",
+          `<b>Button first</b> — the first DM has your text and one button. Tapping it opens
+          the conversation and Freeply sends a card: image, title, subtitle and a button to
+          the link. Needs a link.`,
+        )}
+        ${styleRadio(
+          "button_follow",
+          `<b>Button first + must follow</b> — like Button first, but the card only goes to
+          followers; others get your follow prompt with an "I followed" button that checks again.`,
+        )}
+      </div>
+      <div class="bs">
+        <div class="grid">
+          <div>
+            <label for="btn">Button label <span class="muted">— max 20 characters</span></label>
+            <input id="btn" name="button_label" maxlength="20" value="${esc(v.buttonLabel)}">
+          </div>
+          <div>
+            <label for="cbtn">Card button label <span class="muted">— max 20 characters</span></label>
+            <input id="cbtn" name="card_button_label" maxlength="20" value="${esc(v.cardButtonLabel)}">
+          </div>
+          <div>
+            <label for="ctitle">Card title <span class="muted">— max 80 characters</span></label>
+            <input id="ctitle" name="card_title" maxlength="80" value="${esc(v.cardTitle)}">
+          </div>
+          <div>
+            <label for="csub">Card subtitle <span class="muted">— max 80 characters</span></label>
+            <input id="csub" name="card_subtitle" maxlength="80" value="${esc(v.cardSubtitle)}">
+          </div>
+        </div>
+        <label for="cimg">Card image URL <span class="muted">— Image shown on the card. Must be on an allowed domain (ALLOWED_LINK_DOMAINS). Leave blank to use the link page's og.png.</span></label>
+        <input id="cimg" name="card_image_url" type="text" inputmode="url" autocapitalize="off"
+               spellcheck="false" value="${esc(v.cardImageUrl)}" placeholder="example.com/og.png">
+      </div>
+      <div class="fs">
+        <label for="fprompt">Follow prompt <span class="muted">— sent to people who don't follow yet. Max 640 characters.</span></label>
+        <textarea id="fprompt" name="follow_prompt" maxlength="640">${esc(v.followPrompt)}</textarea>
+        <label for="fbtn">Follow button label <span class="muted">— max 20 characters</span></label>
+        <input id="fbtn" name="follow_button_label" maxlength="20" value="${esc(v.followButtonLabel)}">
+      </div>
       <label for="ice">Ice breaker question <span class="muted">— optional, max 80 characters. A tappable
         prompt shown when someone opens a DM with you for the first time, which is what a new
         follower does when they tap Message. Tapping it sends this campaign's DM. Four per
         account; publish them from the button below the form.</span></label>
       <input id="ice" name="ice_breaker" type="text" maxlength="80"
              value="${esc(v.iceBreaker)}" placeholder="Send me the free guide">
-      <label for="dm">DM message <span class="muted">— {username} and {link} are substituted. If you set a link and don't use {link}, it's appended.</span></label>
+      <label for="dm">DM message <span class="muted">— {username} and {link} are substituted. If you set a link and don't use {link}, it's appended. In the button styles the link is not put in the first DM ({link} is removed) — it goes in the card.</span></label>
       <textarea id="dm" name="dm_message" required>${esc(v.dmMessage)}</textarea>
       <label for="pub">Public reply <span class="muted">— blank to skip. Private replies land in Requests, so this is what gets them opened. Never contains the link.</span></label>
       <textarea id="pub" name="public_reply">${esc(v.publicReply)}</textarea>
       <p><button class="primary" type="submit">${editing ? "Save changes" : "Create campaign"}</button>
          ${editing ? `<a href="/?tab=campaigns"><button type="button">Cancel</button></a>` : ""}</p>
     </form>`;
+}
+
+/** Server-rendered sketch of a button-style campaign's two messages. */
+function stylePreview(c: Campaign): string {
+  if (c.dmStyle !== "button" && c.dmStyle !== "button_follow") return "";
+  const d = DM_STYLE_DEFAULTS;
+  const lines = [
+    `[${esc(c.buttonLabel || d.buttonLabel)}]`,
+    `After the tap: card — ${esc(c.cardTitle || d.cardTitle)} / ${esc(c.cardSubtitle || d.cardSubtitle)} / [${esc(c.cardButtonLabel || d.cardButtonLabel)}]`,
+  ];
+  if (c.dmStyle === "button_follow") {
+    lines.push(
+      `Not following: ${esc(c.followPrompt || d.followPrompt)} [${esc(c.followButtonLabel || d.followButtonLabel)}]`,
+    );
+  }
+  return `<div class="small muted preview">${lines.join("<br>")}</div>`;
 }
 
 function campaignsTab(
@@ -625,6 +707,13 @@ function campaignsTab(
                       shadowed.has(c.id)
                         ? `<span class="tag warn" title="Newer active campaigns already match every keyword this one watches, on the same posts. Newest wins, so this never fires.">never fires</span>`
                         : ""
+                    }
+                    ${
+                      c.dmStyle === "button"
+                        ? `<span class="tag">button first</span>`
+                        : c.dmStyle === "button_follow"
+                          ? `<span class="tag">button + follow</span>`
+                          : ""
                     }<br>
                     <span class="small muted">@${esc(accountName(c.igUserId))} ·
                       ${c.keywords.length > 1 ? "keywords" : "keyword"}
@@ -643,6 +732,7 @@ function campaignsTab(
                   </div>
                 </div>
                 <p class="small muted" style="margin:.6rem 0 0">DM: ${esc(c.dmMessage)}</p>
+                ${stylePreview(c)}
                 ${c.publicReply ? `<p class="small muted" style="margin:.2rem 0 0">Public: ${esc(c.publicReply)}</p>` : ""}
               </div>`,
             )

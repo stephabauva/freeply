@@ -185,7 +185,10 @@ const worker = {
         // make one separately and wire it up by hand is a step with no purpose.
         let linkId: string | null = null;
         const targetUrl = db.normalizeUrl(s("link_url"));
-        const refused = refuseLinks(env, s("link_url"), targetUrl, [s("dm_message"), s("public_reply")]);
+        const style = readDmStyle(s);
+        const refused =
+          refuseLinks(env, s("link_url"), targetUrl, [s("dm_message"), s("public_reply"), ...style.texts], style.imageRaw) ??
+          refuseDmStyle(env, style, targetUrl);
         if (refused) return refused;
         if (targetUrl) {
           linkId = db.newId();
@@ -211,6 +214,7 @@ const worker = {
           publicReply: s("public_reply") || null,
           linkId,
           active: true,
+          ...styleFields(style, targetUrl),
         });
         return redirect("/?tab=campaigns");
       }
@@ -229,12 +233,12 @@ const worker = {
         const currentLink = existing.linkId ? await db.getLink(env.DB, existing.linkId) : null;
 
         // Checked before any link row is written, so a refused save changes nothing.
-        const refused = refuseLinks(
-          env,
-          s("link_url"),
-          s("remove_link") === "1" ? null : (targetUrl ?? currentLink?.targetUrl ?? null),
-          [s("dm_message"), s("public_reply")],
-        );
+        const style = readDmStyle(s);
+        const finalTarget =
+          s("remove_link") === "1" ? null : (targetUrl ?? currentLink?.targetUrl ?? null);
+        const refused =
+          refuseLinks(env, s("link_url"), finalTarget, [s("dm_message"), s("public_reply"), ...style.texts], style.imageRaw) ??
+          refuseDmStyle(env, style, finalTarget);
         if (refused) return refused;
 
         if (s("remove_link") === "1") {
@@ -271,6 +275,7 @@ const worker = {
           dmMessage: s("dm_message"),
           publicReply: s("public_reply") || null,
           linkId,
+          ...styleFields(style, finalTarget),
         });
         return redirect("/?tab=campaigns");
       }
@@ -692,6 +697,82 @@ async function receiveEvent(
   return new Response("ok");
 }
 
+const DM_STYLE_FIELDS = [
+  ["buttonLabel", "button_label", "Button label"],
+  ["cardTitle", "card_title", "Card title"],
+  ["cardSubtitle", "card_subtitle", "Card subtitle"],
+  ["cardButtonLabel", "card_button_label", "Card button label"],
+  ["followPrompt", "follow_prompt", "Follow prompt"],
+  ["followButtonLabel", "follow_button_label", "Follow button label"],
+] as const;
+
+type StyleTextKey = (typeof DM_STYLE_FIELDS)[number][0];
+
+interface DmStyleInput {
+  dmStyle: db.DmStyle;
+  text: Record<StyleTextKey, string | null>;
+  /** The texts that are set, for the URL scan. */
+  texts: string[];
+  imageRaw: string;
+}
+
+/** Reads the DM style fields of a campaign form: trimmed, blank -> null. */
+function readDmStyle(s: (k: string) => string): DmStyleInput {
+  const text = {} as Record<StyleTextKey, string | null>;
+  for (const [key, field] of DM_STYLE_FIELDS) text[key] = s(field) || null;
+  return {
+    dmStyle: db.toDmStyle(s("dm_style")),
+    text,
+    texts: Object.values(text).filter((t): t is string => !!t),
+    imageRaw: s("card_image_url"),
+  };
+}
+
+const refuseSave = (message: string) =>
+  redirect("/?tab=campaigns&error=" + encodeURIComponent(message));
+
+/** Length, link-needed and image checks; run before anything is written. */
+function refuseDmStyle(env: Env, style: DmStyleInput, target: string | null): Response | null {
+  for (const [key, , label] of DM_STYLE_FIELDS) {
+    const t = style.text[key];
+    if (t && t.length > db.DM_STYLE_LIMITS[key]) {
+      return refuseSave(`Not saved: ${label} is longer than ${db.DM_STYLE_LIMITS[key]} characters.`);
+    }
+  }
+  if (style.imageRaw && !db.normalizeUrl(style.imageRaw)) {
+    return refuseSave("Not saved: Card image URL is not a valid link.");
+  }
+  if (style.dmStyle !== "link") {
+    if (!target) return refuseSave("Not saved: Button first needs a link to put in the card.");
+    const image = resolveCardImage(style, target);
+    if (image && findDisallowedUrl([], image, env.ALLOWED_LINK_DOMAINS)) {
+      return refuseSave(`Not saved: ${image} is not on an allowed domain (ALLOWED_LINK_DOMAINS).`);
+    }
+  }
+  return null;
+}
+
+/** The chosen image, else og.png beside the link page when its path ends in "/". */
+function resolveCardImage(style: DmStyleInput, target: string | null): string | null {
+  const given = style.imageRaw ? db.normalizeUrl(style.imageRaw) : null;
+  if (given) return given;
+  if (style.dmStyle === "link" || !target) return null;
+  try {
+    const u = new URL(target);
+    return u.pathname.endsWith("/") ? new URL("og.png", u).href : null;
+  } catch {
+    return null;
+  }
+}
+
+function styleFields(style: DmStyleInput, target: string | null) {
+  return {
+    dmStyle: style.dmStyle,
+    ...style.text,
+    cardImageUrl: resolveCardImage(style, target),
+  };
+}
+
 /**
  * Save-time link check. normalizeUrl would quietly upgrade http:// to https://
  * or turn evil.io into a link, so the raw field is checked too: any explicit
@@ -702,10 +783,15 @@ function refuseLinks(
   rawUrl: string,
   target: string | null,
   texts: string[],
+  rawImage = "",
 ): Response | null {
+  const notHttps = (u: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(u) && !/^https:\/\//i.test(u);
+  const image = rawImage ? db.normalizeUrl(rawImage) : null;
   const bad =
-    (/^[a-z][a-z0-9+.-]*:\/\//i.test(rawUrl) && !/^https:\/\//i.test(rawUrl) ? rawUrl : null) ??
-    findDisallowedUrl(texts, target, env.ALLOWED_LINK_DOMAINS);
+    (notHttps(rawUrl) ? rawUrl : null) ??
+    (notHttps(rawImage) ? rawImage : null) ??
+    findDisallowedUrl(texts, target, env.ALLOWED_LINK_DOMAINS) ??
+    findDisallowedUrl([], image, env.ALLOWED_LINK_DOMAINS);
   if (!bad) return null;
   const list = env.ALLOWED_LINK_DOMAINS?.trim() || "(none)";
   return redirect(
