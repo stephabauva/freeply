@@ -647,12 +647,12 @@ export interface SendResult {
 export async function sendPrivateReply(
   igUserId: string,
   commentId: string,
-  text: string,
+  message: string | MessageBody,
   accessToken: string,
 ): Promise<SendResult> {
   return post(`${api(accessToken)}/${igUserId}/messages`, accessToken, {
     recipient: { comment_id: commentId },
-    message: { text },
+    message: typeof message === "string" ? { text: message } : message,
   });
 }
 
@@ -667,13 +667,106 @@ export async function sendPrivateReply(
 export async function sendMessage(
   igUserId: string,
   recipientId: string,
-  text: string,
+  message: string | MessageBody,
   accessToken: string,
 ): Promise<SendResult> {
   return post(`${api(accessToken)}/${igUserId}/messages`, accessToken, {
     recipient: { id: recipientId },
-    message: { text },
+    message: typeof message === "string" ? { text: message } : message,
   });
+}
+
+/* ------------------------------------------------------ templates and taps */
+
+/** A `message` object for the Send API: plain text, or a template attachment. */
+export interface MessageBody {
+  text?: string;
+  attachment?: { type: "template"; payload: Record<string, unknown> };
+}
+
+/**
+ * Payload prefix for the buttons a button-style campaign sends. Not
+ * ICE_BREAKER_PREFIX ("freeply:"), so the two can never be read as each other.
+ * The payload holds the step and the campaign id, nothing about the person.
+ */
+export const STEP_PREFIX = "fstep:";
+
+export type TapStep = "get_link" | "check_follow";
+
+export function stepPayload(step: TapStep, campaignId: string): string {
+  return `${STEP_PREFIX}${step}:${campaignId}`;
+}
+
+/**
+ * Text with one postback button. The first DM of a button-style campaign:
+ * Meta allows text plus buttons in a private reply, never a card or an image.
+ */
+export function buttonTemplate(text: string, label: string, payload: string): MessageBody {
+  return {
+    attachment: {
+      type: "template",
+      payload: {
+        template_type: "button",
+        text,
+        buttons: [{ type: "postback", title: label, payload }],
+      },
+    },
+  };
+}
+
+/** The card sent after a tap: image, title, subtitle, one link button. */
+export function cardTemplate(card: {
+  title: string;
+  subtitle: string;
+  imageUrl: string | null;
+  buttonLabel: string;
+  url: string;
+}): MessageBody {
+  const element: Record<string, unknown> = {
+    title: card.title,
+    buttons: [{ type: "web_url", url: card.url, title: card.buttonLabel }],
+  };
+  if (card.subtitle) element.subtitle = card.subtitle;
+  if (card.imageUrl) element.image_url = card.imageUrl;
+  return {
+    attachment: {
+      type: "template",
+      payload: { template_type: "generic", elements: [element] },
+    },
+  };
+}
+
+/**
+ * Whether the person follows the account, or null if Meta wouldn't say.
+ *
+ * Only answers after the person has written to us or tapped one of our buttons
+ * (before that Meta refuses with "User consent is required"), which is why the
+ * follow check happens on the tap and never on the comment. The answer is used
+ * on the spot and never stored.
+ */
+export async function getFollowStatus(
+  senderId: string,
+  accessToken: string,
+): Promise<boolean | null> {
+  const url = `${api(accessToken)}/${encodeURIComponent(senderId)}?fields=is_user_follow_business`;
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` } });
+  } catch {
+    console.error("follow check failed: network");
+    return null;
+  }
+  let body: { is_user_follow_business?: unknown; error?: GraphError } = {};
+  try {
+    body = await res.json();
+  } catch {
+    // Non-JSON: the status is all there is.
+  }
+  if (!res.ok || typeof body.is_user_follow_business !== "boolean") {
+    console.error(`follow check failed (${res.status}, code ${body.error?.code ?? "-"})`);
+    return null;
+  }
+  return body.is_user_follow_business;
 }
 
 /** Posts a public reply underneath the comment. */

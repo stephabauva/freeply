@@ -14,12 +14,18 @@ import { findDisallowedUrl } from "./links";
 import {
   ICE_BREAKER_PREFIX,
   MAX_ICE_BREAKERS,
+  STEP_PREFIX,
+  type TapStep,
   authorizeUrl,
+  buttonTemplate,
+  cardTemplate,
   exchangeCodeForToken,
   getAssignedAccounts,
   getMediaStats,
+  getFollowStatus,
   getRecentMedia,
   publishIceBreakers,
+  stepPayload,
   subscribeToComments,
 } from "./instagram";
 import { isAllowedUsername } from "./allowed";
@@ -630,7 +636,13 @@ async function receiveEvent(
   const comments = extractComments(payload);
   const storyReplies = extractStoryReplies(payload);
   const postbacks = extractPostbacks(payload);
-  if (comments.length === 0 && storyReplies.length === 0 && postbacks.length === 0) {
+  const stepTaps = extractStepTaps(payload);
+  if (
+    comments.length === 0 &&
+    storyReplies.length === 0 &&
+    postbacks.length === 0 &&
+    stepTaps.length === 0
+  ) {
     // A delivery we can't read is the one failure that looked exactly like
     // success: 200 back to Meta, nothing logged, nothing sent. Print the shape
     // that arrived — field names and key names, never values, because the body
@@ -669,6 +681,13 @@ async function receiveEvent(
         `(campaign ${tap.campaignId})`,
     );
     ctx.waitUntil(handlePostback(tap, env, host));
+  }
+  for (const tap of stepTaps) {
+    console.log(
+      `button tap ${tap.messageId} from ${tap.senderId} for ${tap.igUserId} ` +
+        `(campaign ${tap.campaignId}, ${tap.step})`,
+    );
+    ctx.waitUntil(handleStepTap(tap, env, host));
   }
   return new Response("ok");
 }
@@ -834,6 +853,12 @@ export async function handleComment(
   // without ever messaging, which is the opposite of the point.
   const fillPublic = substitute;
 
+  // Button styles: the link waits for the tap, so the first DM carries the text
+  // and a button. A campaign without a link has nothing to put behind the
+  // button and goes out the old way.
+  const buttonFirst = campaign.dmStyle !== undefined && campaign.dmStyle !== "link" && !!linkUrl;
+  const linkDm = fillDm(campaign.dmMessage);
+
   return account.deliver({
     igUserId: comment.igUserId,
     campaignId: campaign.id,
@@ -843,10 +868,29 @@ export async function handleComment(
     commenterId,
     commenterUsername: comment.commenterUsername,
     mediaId: comment.mediaId,
-    message: fillDm(campaign.dmMessage),
+    message: buttonFirst ? withoutLink(substitute(campaign.dmMessage), linkUrl) : linkDm,
+    ...(buttonFirst
+      ? {
+          body: buttonTemplate(
+            withoutLink(substitute(campaign.dmMessage), linkUrl),
+            campaign.buttonLabel || db.DM_STYLE_DEFAULTS.buttonLabel,
+            stepPayload("get_link", campaign.id),
+          ),
+          fallbackMessage: linkDm,
+        }
+      : {}),
     publicReply: campaign.publicReply ? fillPublic(campaign.publicReply) : undefined,
     successStatus: source === "reconcile" ? "recovered" : "sent",
   });
+}
+
+/**
+ * The first DM's text in a button style: {link} has already been substituted,
+ * so the URL is taken back out — it belongs to the card after the tap.
+ */
+function withoutLink(text: string, linkUrl: string): string {
+  const out = linkUrl ? text.split(linkUrl).join("") : text;
+  return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /**
@@ -1235,6 +1279,188 @@ export async function handlePostback(
     commenterId: event.senderId,
     message,
     successStatus: "sent",
+  });
+}
+
+export interface StepTapEvent {
+  igUserId: string;
+  /** Meta's id for the tap. */
+  messageId: string;
+  senderId: string;
+  campaignId: string;
+  step: TapStep;
+}
+
+/**
+ * Taps on the buttons a button-style campaign sends, out of a
+ * `messaging_postbacks` delivery. Payload: `fstep:<step>:<campaign id>`.
+ */
+export function extractStepTaps(payload: InstagramWebhookPayload): StepTapEvent[] {
+  const events: StepTapEvent[] = [];
+  for (const entry of payload.entry ?? []) {
+    for (const m of entry.messaging ?? []) {
+      const raw = m.postback?.payload;
+      if (!raw?.startsWith(STEP_PREFIX) || !m.sender?.id) continue;
+      const [step, campaignId] = raw.slice(STEP_PREFIX.length).split(":", 2);
+      if ((step !== "get_link" && step !== "check_follow") || !campaignId) continue;
+      events.push({
+        igUserId: entry.id,
+        messageId: m.postback?.mid ?? `${campaignId}:${m.sender.id}:${m.timestamp ?? 0}`,
+        senderId: m.sender.id,
+        campaignId,
+        step,
+      });
+    }
+  }
+  return events;
+}
+
+/**
+ * Answers a tap on a button-style campaign's button.
+ *
+ * The tap is the person writing to us, so the 24-hour window is open and a card
+ * is allowed. At most one card per person per campaign (claimed under
+ * `card:<campaign id>`); taps are rate-limited per person per day. For
+ * 'button_follow', Meta is asked whether they follow us; a "no" gets the follow
+ * prompt (nothing stored), a "can't tell" gets the card rather than leaving
+ * someone who asked without the link.
+ */
+export async function handleStepTap(
+  event: StepTapEvent,
+  env: Env,
+  host: string,
+): Promise<string> {
+  if (event.senderId === event.igUserId) return "self";
+
+  const campaign = await db.getCampaign(env.DB, event.campaignId);
+  if (
+    !campaign ||
+    !campaign.active ||
+    campaign.igUserId !== event.igUserId ||
+    (campaign.dmStyle ?? "link") === "link"
+  ) {
+    console.log(`skip: button points at no active button-style campaign (${event.campaignId})`);
+    return "no-campaign";
+  }
+
+  const token = await db.getAccountToken(env.DB, env.ENCRYPTION_KEY, event.igUserId);
+  if (!token) {
+    console.error(`no usable token for ${event.igUserId} — reconnect the account`);
+    return "no-token";
+  }
+
+  const link = campaign.linkId ? await db.getLink(env.DB, campaign.linkId) : null;
+  if (!link) {
+    console.error(`skip: campaign ${campaign.id} has no link to put in the card`);
+    return "no-link";
+  }
+
+  // Same rule as every other send: re-checked here, not only at save. The image
+  // is a URL Meta fetches and shows, so it gets the check too.
+  const badUrl =
+    findDisallowedUrl(
+      [
+        campaign.dmMessage,
+        campaign.publicReply,
+        campaign.cardTitle,
+        campaign.cardSubtitle,
+        campaign.followPrompt,
+      ],
+      link.targetUrl,
+      env.ALLOWED_LINK_DOMAINS,
+    ) ?? findDisallowedUrl([], campaign.cardImageUrl, env.ALLOWED_LINK_DOMAINS);
+  if (badUrl) {
+    console.error(`skip: campaign ${campaign.id} links outside ALLOWED_LINK_DOMAINS`);
+    await db.recordSend(env.DB, {
+      campaignId: campaign.id,
+      igUserId: event.igUserId,
+      commentId: event.messageId,
+      commenterId: event.senderId,
+      status: "failed",
+      error: `link not allowed: ${badUrl}`,
+    });
+    return "bad-link";
+  }
+
+  const account = env.ACCOUNT.get(env.ACCOUNT.idFromName(event.igUserId));
+
+  if (!(await account.tapAllowed(`tap:${campaign.id}`, event.senderId, db.TAP_LIMIT_PER_DAY))) {
+    console.log(`skip: tap limit reached for ${event.senderId} on campaign ${campaign.id}`);
+    return "rate-limited";
+  }
+
+  const cardKey = `card:${campaign.id}`;
+  const duplicate = async () => {
+    console.log(`skip: card already sent to ${event.senderId} for campaign ${campaign.id}`);
+    await db.recordSend(env.DB, {
+      campaignId: campaign.id,
+      igUserId: event.igUserId,
+      commentId: event.messageId,
+      commenterId: event.senderId,
+      status: "duplicate",
+    });
+    return "duplicate";
+  };
+  // Checked before the follow check, so a repeat tap costs no profile call.
+  if (await account.isClaimed(cardKey, event.senderId)) return duplicate();
+
+  if (campaign.dmStyle === "button_follow") {
+    const follows = await getFollowStatus(event.senderId, token);
+    if (follows === false) {
+      // No log line saying so: together with the tap line above it would record
+      // who doesn't follow us. The DO's "sent DM" line is the same for both.
+      const prompt = campaign.followPrompt || db.DM_STYLE_DEFAULTS.followPrompt;
+      return account.deliver({
+        igUserId: event.igUserId,
+        campaignId: campaign.id,
+        kind: "dm",
+        recipientId: event.senderId,
+        // Never claimed: the prompt may go out again on a later tap (rate-limited
+        // above), and releasing an unclaimed key is a no-op.
+        dedupeKey: `prompt:${campaign.id}`,
+        commentId: event.messageId,
+        commenterId: event.senderId,
+        message: prompt,
+        body: buttonTemplate(
+          prompt,
+          campaign.followButtonLabel || db.DM_STYLE_DEFAULTS.followButtonLabel,
+          stepPayload("check_follow", campaign.id),
+        ),
+        skipRecord: true,
+        successStatus: "follow_prompt",
+      });
+    }
+    if (follows === null) console.error(`follow check unavailable — sending the card anyway`);
+  }
+
+  if (!(await account.claim(cardKey, event.senderId))) return duplicate();
+
+  const wrapped = link.tracked !== false;
+  if (wrapped && !host) {
+    await account.release(cardKey, event.senderId);
+    console.error("skip: tracked link needs a hostname, and none has been seen yet");
+    return "no-host";
+  }
+  const linkUrl = wrapped ? `https://${host}/l/${link.code}` : link.targetUrl;
+  const title = campaign.cardTitle || db.DM_STYLE_DEFAULTS.cardTitle;
+
+  return account.deliver({
+    igUserId: event.igUserId,
+    campaignId: campaign.id,
+    kind: "dm",
+    recipientId: event.senderId,
+    dedupeKey: cardKey,
+    commentId: event.messageId,
+    commenterId: event.senderId,
+    message: title,
+    body: cardTemplate({
+      title,
+      subtitle: campaign.cardSubtitle || db.DM_STYLE_DEFAULTS.cardSubtitle,
+      imageUrl: campaign.cardImageUrl || null,
+      buttonLabel: campaign.cardButtonLabel || db.DM_STYLE_DEFAULTS.cardButtonLabel,
+      url: linkUrl,
+    }),
+    successStatus: "card_sent",
   });
 }
 

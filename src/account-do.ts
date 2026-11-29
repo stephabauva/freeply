@@ -1,10 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import * as db from "./db";
-import { replyToComment, sendMessage, sendPrivateReply } from "./instagram";
+import { type MessageBody, replyToComment, sendMessage, sendPrivateReply } from "./instagram";
 
 const PRUNE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const PRUNE_DUE_KEY = "pruneDueAt";
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Delay before each retry. The last gap crosses an hour on purpose: Meta's app-
@@ -44,8 +45,20 @@ export interface SendJob {
   commenterId: string;
   commenterUsername?: string;
   mediaId?: string;
-  /** Fully substituted; the DO never sees a template. */
+  /** Fully substituted; the DO never sees a template. Sent as plain text unless
+   *  `body` is set, and always what the log line describes. */
   message: string;
+  /** A ready Send API message (button template or card), sent instead of `message`. */
+  body?: MessageBody;
+  /**
+   * Private replies with a `body` only: today's plain text-and-link DM, sent
+   * instead if Meta permanently refuses the button. The refused attempt spent
+   * nothing, and someone who asked for the link still gets it.
+   */
+  fallbackMessage?: string;
+  /** Write no row to `sends`. For the follow prompt, whose row would amount to
+   *  storing "doesn't follow us" for 30 days. */
+  skipRecord?: boolean;
   publicReply?: string;
   /** 'sent' for a webhook, 'recovered' when reconciliation found the comment. */
   successStatus: string;
@@ -105,6 +118,18 @@ export class AccountDO extends DurableObject<SendEnv> {
         )
       `);
 
+      // Button taps per person per campaign per day, so a button can't be used to
+      // hammer Meta's profile API or our send path. Pruned with the dedupe rows.
+      ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS taps (
+          tap_key      TEXT NOT NULL,
+          sender_id    TEXT NOT NULL,
+          day          INTEGER NOT NULL,
+          n            INTEGER NOT NULL,
+          PRIMARY KEY (tap_key, sender_id, day)
+        )
+      `);
+
       if ((await ctx.storage.get<number>(PRUNE_DUE_KEY)) === undefined) {
         await ctx.storage.put(PRUNE_DUE_KEY, Date.now() + PRUNE_INTERVAL_MS);
       }
@@ -128,6 +153,42 @@ export class AccountDO extends DurableObject<SendEnv> {
       Date.now(),
     );
     return cursor.rowsWritten > 0;
+  }
+
+  /** Whether this person is already claimed under this key. Reads only. */
+  isClaimed(campaignKey: string, commenterId: string): boolean {
+    const [row] = this.ctx.storage.sql
+      .exec<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM seen WHERE campaign_key = ? AND commenter_id = ?`,
+        campaignKey,
+        commenterId,
+      )
+      .toArray();
+    return (row?.n ?? 0) > 0;
+  }
+
+  /**
+   * Counts a button tap and says whether it may be acted on: at most `limit` per
+   * person per key per UTC day. Over the limit, the tap is ignored.
+   */
+  tapAllowed(tapKey: string, senderId: string, limit: number): boolean {
+    const day = Math.floor(Date.now() / DAY_MS);
+    this.ctx.storage.sql.exec(
+      `INSERT INTO taps (tap_key, sender_id, day, n) VALUES (?, ?, ?, 1)
+       ON CONFLICT (tap_key, sender_id, day) DO UPDATE SET n = n + 1`,
+      tapKey,
+      senderId,
+      day,
+    );
+    const [row] = this.ctx.storage.sql
+      .exec<{ n: number }>(
+        `SELECT n FROM taps WHERE tap_key = ? AND sender_id = ? AND day = ?`,
+        tapKey,
+        senderId,
+        day,
+      )
+      .toArray();
+    return (row?.n ?? 0) <= limit;
   }
 
   /**
@@ -206,10 +267,11 @@ export class AccountDO extends DurableObject<SendEnv> {
       return this.settle(job, "failed", "no usable access token — reconnect the account");
     }
 
+    const content = job.body ?? job.message;
     const result =
       job.kind === "dm"
-        ? await sendMessage(job.igUserId, job.recipientId ?? job.commenterId, job.message, token)
-        : await sendPrivateReply(job.igUserId, job.commentId, job.message, token);
+        ? await sendMessage(job.igUserId, job.recipientId ?? job.commenterId, content, token)
+        : await sendPrivateReply(job.igUserId, job.commentId, content, token);
 
     if (result.ok) {
       const what = job.kind === "dm" ? "DM" : "private reply";
@@ -230,7 +292,7 @@ export class AccountDO extends DurableObject<SendEnv> {
       // outbox row is gone, so drain won't touch it, and re-sending a one-shot
       // reply is worse than a missing log line.
       try {
-        await this.record(job, job.successStatus);
+        if (!job.skipRecord) await this.record(job, job.successStatus);
       } catch (cause) {
         console.error(`delivered but could not record send for ${job.commentId}:`, cause);
       }
@@ -239,6 +301,22 @@ export class AccountDO extends DurableObject<SendEnv> {
 
     if (result.retryable && attempts + 1 < MAX_ATTEMPTS) {
       return this.defer(job, attempts, `send failed (${result.status}): ${result.error}`);
+    }
+
+    if (
+      job.kind === "private_reply" &&
+      job.body &&
+      job.fallbackMessage !== undefined &&
+      !result.retryable &&
+      !result.authFailure
+    ) {
+      // Meta refused the button itself (or the template shape). A refused send
+      // spends nothing, so fall back to today's plain DM on the same claim.
+      console.error(
+        `button DM refused (${result.status}, code ${result.code ?? "-"}) — sending the plain link instead`,
+      );
+      const { body: _body, fallbackMessage, ...rest } = job;
+      return this.attempt({ ...rest, message: fallbackMessage }, attempts);
     }
 
     if (result.authFailure) {
@@ -312,7 +390,7 @@ export class AccountDO extends DurableObject<SendEnv> {
    *  here reaches drain, which retries — safe, because nothing was sent. */
   private async settle(job: SendJob, status: string, error?: string): Promise<string> {
     this.forget(job);
-    await this.record(job, status, error);
+    if (!job.skipRecord) await this.record(job, status, error);
     return status;
   }
 
@@ -357,6 +435,7 @@ export class AccountDO extends DurableObject<SendEnv> {
     if (cursor.rowsWritten > 0) {
       console.log(`pruned ${cursor.rowsWritten} expired dedupe rows`);
     }
+    this.ctx.storage.sql.exec(`DELETE FROM taps WHERE day < ?`, Math.floor(Date.now() / DAY_MS) - 1);
     await this.ctx.storage.put(PRUNE_DUE_KEY, Date.now() + PRUNE_INTERVAL_MS);
   }
 

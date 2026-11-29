@@ -38,6 +38,51 @@ export interface Campaign {
   linkId: string | null;
   active: boolean;
   createdAt: number;
+  /**
+   * What the first DM looks like. Optional on input so code that predates it
+   * saves 'link'; always set on a campaign read back. See migration 0011.
+   */
+  dmStyle?: DmStyle;
+  /** Button styles only. Null means the default in DM_STYLE_DEFAULTS. */
+  buttonLabel?: string | null;
+  cardTitle?: string | null;
+  cardSubtitle?: string | null;
+  cardButtonLabel?: string | null;
+  /** Must pass ALLOWED_LINK_DOMAINS like any link. Null sends a card with no image. */
+  cardImageUrl?: string | null;
+  followPrompt?: string | null;
+  followButtonLabel?: string | null;
+}
+
+export type DmStyle = "link" | "button" | "button_follow";
+
+export const DM_STYLES: readonly DmStyle[] = ["link", "button", "button_follow"];
+
+/** What a button-style campaign sends when a text field is left blank. */
+export const DM_STYLE_DEFAULTS = {
+  buttonLabel: "Send me the link",
+  cardTitle: "Here you go",
+  cardSubtitle: "Tap below to open it.",
+  cardButtonLabel: "Open",
+  followPrompt: "Follow us first, then tap the button below and I'll send it.",
+  followButtonLabel: "I followed",
+} as const;
+
+/** Meta's limits: button titles 20 characters, card title and subtitle 80. */
+export const DM_STYLE_LIMITS = {
+  buttonLabel: 20,
+  cardTitle: 80,
+  cardSubtitle: 80,
+  cardButtonLabel: 20,
+  followPrompt: 640,
+  followButtonLabel: 20,
+} as const;
+
+/** How many button taps per person per campaign per day are acted on. */
+export const TAP_LIMIT_PER_DAY = 5;
+
+export function toDmStyle(value: string | null | undefined): DmStyle {
+  return value === "button" || value === "button_follow" ? value : "link";
 }
 
 /**
@@ -404,6 +449,14 @@ interface CampaignRow {
   link_id: string | null;
   active: number;
   created_at: number;
+  dm_style?: string | null;
+  button_label?: string | null;
+  card_title?: string | null;
+  card_subtitle?: string | null;
+  card_button_label?: string | null;
+  card_image_url?: string | null;
+  follow_prompt?: string | null;
+  follow_button_label?: string | null;
 }
 
 /**
@@ -460,6 +513,14 @@ const toCampaign = (r: CampaignRow): Campaign => ({
   linkId: r.link_id,
   active: r.active === 1,
   createdAt: r.created_at,
+  dmStyle: toDmStyle(r.dm_style),
+  buttonLabel: r.button_label ?? null,
+  cardTitle: r.card_title ?? null,
+  cardSubtitle: r.card_subtitle ?? null,
+  cardButtonLabel: r.card_button_label ?? null,
+  cardImageUrl: r.card_image_url ?? null,
+  followPrompt: r.follow_prompt ?? null,
+  followButtonLabel: r.follow_button_label ?? null,
 });
 
 /** Active campaigns for an account, narrowest first — a post-specific campaign
@@ -500,8 +561,10 @@ export async function saveCampaign(
     .prepare(
       `INSERT INTO campaigns
          (id, ig_user_id, name, media_id, keyword, keywords, match_mode, dedupe_scope,
-          story_replies, ice_breaker, dm_message, public_reply, link_id, active, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          story_replies, ice_breaker, dm_message, public_reply, link_id, active, created_at,
+          dm_style, button_label, card_title, card_subtitle, card_button_label,
+          card_image_url, follow_prompt, follow_button_label)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          ig_user_id = excluded.ig_user_id,
          name = excluded.name,
@@ -515,7 +578,15 @@ export async function saveCampaign(
          dm_message = excluded.dm_message,
          public_reply = excluded.public_reply,
          link_id = excluded.link_id,
-         active = excluded.active`,
+         active = excluded.active,
+         dm_style = excluded.dm_style,
+         button_label = excluded.button_label,
+         card_title = excluded.card_title,
+         card_subtitle = excluded.card_subtitle,
+         card_button_label = excluded.card_button_label,
+         card_image_url = excluded.card_image_url,
+         follow_prompt = excluded.follow_prompt,
+         follow_button_label = excluded.follow_button_label`,
     )
     .bind(
       c.id,
@@ -535,6 +606,14 @@ export async function saveCampaign(
       c.linkId,
       c.active ? 1 : 0,
       c.createdAt ?? Date.now(),
+      c.dmStyle ?? "link",
+      c.buttonLabel ?? null,
+      c.cardTitle ?? null,
+      c.cardSubtitle ?? null,
+      c.cardButtonLabel ?? null,
+      c.cardImageUrl ?? null,
+      c.followPrompt ?? null,
+      c.followButtonLabel ?? null,
     )
     .run();
 }
