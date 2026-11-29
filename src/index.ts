@@ -51,8 +51,18 @@ export interface Env {
 
 export { AccountDO } from "./account-do";
 
-export default {
+const worker = {
+  /** Routes the request, then makes sure no response goes out without nosniff. */
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const res = await worker.route(request, env, ctx);
+    if (res.status === 101 || res.webSocket || res.headers.has("x-content-type-options")) return res;
+    // Copy: headers on some responses (redirects, fetched ones) are immutable.
+    const copy = new Response(res.body, res);
+    copy.headers.set("x-content-type-options", "nosniff");
+    return copy;
+  },
+
+  async route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -409,6 +419,8 @@ export default {
     await scheduled(controller, env);
   },
 };
+
+export default worker;
 
 const redirect = (to: string) => new Response(null, { status: 302, headers: { location: to } });
 const redirectHome = () => redirect("/");
