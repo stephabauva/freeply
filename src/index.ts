@@ -10,6 +10,7 @@ import { scheduled } from "./cron";
 import { MANUAL_MEDIA, type Tab, dashboardPage, loginPage } from "./dashboard";
 import * as db from "./db";
 import { canEscape, escapePage, isInAppBrowser } from "./escape";
+import { findDisallowedUrl } from "./links";
 import {
   ICE_BREAKER_PREFIX,
   MAX_ICE_BREAKERS,
@@ -44,6 +45,8 @@ export interface Env {
   SITE_PRIVACY_URL?: string;
   // Comma-separated Instagram usernames that may be connected. Empty or unset refuses all.
   ALLOWED_IG_USERNAMES?: string;
+  // Comma-separated domains a campaign may link to (apex + www, https only). Empty = no links.
+  ALLOWED_LINK_DOMAINS?: string;
 }
 
 export { AccountDO } from "./account-do";
@@ -166,6 +169,8 @@ export default {
         // make one separately and wire it up by hand is a step with no purpose.
         let linkId: string | null = null;
         const targetUrl = db.normalizeUrl(s("link_url"));
+        const refused = refuseLinks(env, s("link_url"), targetUrl, [s("dm_message"), s("public_reply")]);
+        if (refused) return refused;
         if (targetUrl) {
           linkId = db.newId();
           await db.saveLink(env.DB, {
@@ -206,6 +211,15 @@ export default {
         const targetUrl = db.normalizeUrl(s("link_url"));
         const tracked = s("track_link") !== "no";
         const currentLink = existing.linkId ? await db.getLink(env.DB, existing.linkId) : null;
+
+        // Checked before any link row is written, so a refused save changes nothing.
+        const refused = refuseLinks(
+          env,
+          s("link_url"),
+          s("remove_link") === "1" ? null : (targetUrl ?? currentLink?.targetUrl ?? null),
+          [s("dm_message"), s("public_reply")],
+        );
+        if (refused) return refused;
 
         if (s("remove_link") === "1") {
           linkId = null;
@@ -648,6 +662,30 @@ async function receiveEvent(
 }
 
 /**
+ * Save-time link check. normalizeUrl would quietly upgrade http:// to https://
+ * or turn evil.io into a link, so the raw field is checked too: any explicit
+ * non-https scheme is refused rather than rewritten.
+ */
+function refuseLinks(
+  env: Env,
+  rawUrl: string,
+  target: string | null,
+  texts: string[],
+): Response | null {
+  const bad =
+    (/^[a-z][a-z0-9+.-]*:\/\//i.test(rawUrl) && !/^https:\/\//i.test(rawUrl) ? rawUrl : null) ??
+    findDisallowedUrl(texts, target, env.ALLOWED_LINK_DOMAINS);
+  if (!bad) return null;
+  const list = env.ALLOWED_LINK_DOMAINS?.trim() || "(none)";
+  return redirect(
+    "/?tab=campaigns&error=" +
+      encodeURIComponent(
+        `Not saved: ${bad} is not on an allowed domain (ALLOWED_LINK_DOMAINS). DMs may only link to ${list}.`,
+      ),
+  );
+}
+
+/**
  * Where a comment turned up. Reconciliation replays comments whose webhook never
  * arrived, so it runs the same matching, dedupe and send path — it only differs
  * in how loud it is and what it calls a successful send.
@@ -709,6 +747,30 @@ export async function handleComment(
   }
 
   const commenterId = comment.commenterId ?? comment.commentId;
+  // Re-checked at send time: a row written around the save check (old data, or
+  // edited in the database) must still not DM an outside link. Raw templates and
+  // target only, so a commenter's dotted username can't block their own DM.
+  const link = campaign.linkId ? await db.getLink(env.DB, campaign.linkId) : null;
+  const badUrl = findDisallowedUrl(
+    [campaign.dmMessage, campaign.publicReply],
+    link?.targetUrl,
+    env.ALLOWED_LINK_DOMAINS,
+  );
+  if (badUrl) {
+    console.error(`skip: campaign ${campaign.id} links outside ALLOWED_LINK_DOMAINS`);
+    await db.recordSend(env.DB, {
+      campaignId: campaign.id,
+      igUserId: comment.igUserId,
+      commentId: comment.commentId,
+      commenterId: commenterId,
+      commenterUsername: comment.commenterUsername,
+      mediaId: comment.mediaId,
+      status: "failed",
+      error: `link not allowed: ${badUrl}`,
+    });
+    return "bad-link";
+  }
+
   const account = env.ACCOUNT.get(env.ACCOUNT.idFromName(comment.igUserId));
   // Not the campaign id: an account-wide campaign claims per post, so someone
   // who comments on a second post is answered rather than refused as a duplicate
@@ -731,7 +793,6 @@ export async function handleComment(
     return "duplicate";
   }
 
-  const link = campaign.linkId ? await db.getLink(env.DB, campaign.linkId) : null;
   const wrapped = link !== null && link.tracked !== false;
 
   if (wrapped && !host) {
@@ -817,6 +878,28 @@ export async function handleStoryReply(
     return "no-token";
   }
 
+  // Re-checked at send time: a row written around the save check (old data, or
+  // edited in the database) must still not DM an outside link. Raw templates and
+  // target only, so a commenter's dotted username can't block their own DM.
+  const link = campaign.linkId ? await db.getLink(env.DB, campaign.linkId) : null;
+  const badUrl = findDisallowedUrl(
+    [campaign.dmMessage, campaign.publicReply],
+    link?.targetUrl,
+    env.ALLOWED_LINK_DOMAINS,
+  );
+  if (badUrl) {
+    console.error(`skip: campaign ${campaign.id} links outside ALLOWED_LINK_DOMAINS`);
+    await db.recordSend(env.DB, {
+      campaignId: campaign.id,
+      igUserId: reply.igUserId,
+      commentId: reply.messageId,
+      commenterId: reply.senderId,
+      status: "failed",
+      error: `link not allowed: ${badUrl}`,
+    });
+    return "bad-link";
+  }
+
   const account = env.ACCOUNT.get(env.ACCOUNT.idFromName(reply.igUserId));
   // Namespaced so a story id can never collide with a post id under the same
   // campaign. Per-post scope means a reply to each story earns its own answer,
@@ -835,7 +918,6 @@ export async function handleStoryReply(
     return "duplicate";
   }
 
-  const link = campaign.linkId ? await db.getLink(env.DB, campaign.linkId) : null;
   const wrapped = link !== null && link.tracked !== false;
 
   if (wrapped && !host) {
@@ -1078,6 +1160,28 @@ export async function handlePostback(
     return "no-token";
   }
 
+  // Re-checked at send time: a row written around the save check (old data, or
+  // edited in the database) must still not DM an outside link. Raw templates and
+  // target only, so a commenter's dotted username can't block their own DM.
+  const link = campaign.linkId ? await db.getLink(env.DB, campaign.linkId) : null;
+  const badUrl = findDisallowedUrl(
+    [campaign.dmMessage, campaign.publicReply],
+    link?.targetUrl,
+    env.ALLOWED_LINK_DOMAINS,
+  );
+  if (badUrl) {
+    console.error(`skip: campaign ${campaign.id} links outside ALLOWED_LINK_DOMAINS`);
+    await db.recordSend(env.DB, {
+      campaignId: campaign.id,
+      igUserId: event.igUserId,
+      commentId: event.messageId,
+      commenterId: event.senderId,
+      status: "failed",
+      error: `link not allowed: ${badUrl}`,
+    });
+    return "bad-link";
+  }
+
   const account = env.ACCOUNT.get(env.ACCOUNT.idFromName(event.igUserId));
   const claimKey = db.dedupeKey(campaign, "ice-breaker");
 
@@ -1093,7 +1197,6 @@ export async function handlePostback(
     return "duplicate";
   }
 
-  const link = campaign.linkId ? await db.getLink(env.DB, campaign.linkId) : null;
   const wrapped = link !== null && link.tracked !== false;
 
   if (wrapped && !host) {

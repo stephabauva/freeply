@@ -31,6 +31,8 @@ export default defineConfig({
           // Every username the connect-flow tests use ("second" is a second
           // allowed account; tests that need a refused one use another name).
           ALLOWED_IG_USERNAMES: "thehighzonelab,second,igaa_user,cash.builds,an_account",
+          // Domains the existing fixtures link to, plus the real one.
+          ALLOWED_LINK_DOMAINS: "thehighzonelab.com,example.com,e.com,sub.example.co.uk,github.com",
         },
       },
     })),

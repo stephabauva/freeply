@@ -24,6 +24,10 @@
     // Only these Instagram accounts can be connected; an empty value refuses all.
     // Changing it needs a redeploy, so a stolen dashboard password can't change it.
     "ALLOWED_IG_USERNAMES": "thehighzonelab,thehighzonelab.fr,thehighzonelab.br",
+    // Domains a campaign may link to, comma-separated. Each entry allows exactly that
+    // host and its www. host, https only. Empty refuses every URL (campaigns with no
+    // URL still work). Changing it needs a redeploy.
+    "ALLOWED_LINK_DOMAINS": "thehighzonelab.com",
   },
   "d1_databases": [
     {
