@@ -206,6 +206,27 @@ export function shadowedIds(campaigns: Campaign[]): Set<string> {
 
 const DAY_MS = 86400000;
 
+/** Meta's wording when "Allow access to messages" is switched off in the Instagram app. */
+export function isMessagingAccessOff(reason: string | null | undefined): boolean {
+  return /disabled access to instagram direct messaging/i.test(reason ?? "");
+}
+
+/**
+ * Banner for a flagged account. The flag is set by both the refresh cron and a
+ * send-time auth refusal, so the generic text must not claim which one it was.
+ */
+export function reconnectBanner(username: string, reason: string | null | undefined): string {
+  const u = esc(username);
+  if (isMessagingAccessOff(reason)) {
+    return `<b>@${u} can't send DMs.</b> "Allow access to messages" is off for this account in the
+         Instagram app (switch to @${u}, then Settings → Messages and story replies → Message
+         controls → Connected tools). Turn it on, then paste the token again in
+         <a href="/?tab=settings#add-account">Settings → Add account</a> to clear this message.`;
+  }
+  return `<b>@${u} needs reconnecting.</b> Meta refused this account's access${reason ? `: ${esc(reason)}` : ""}.
+         <a href="/?tab=settings#add-account">Reconnect</a> to resume sending.`;
+}
+
 /** Problems worth interrupting for, on whichever tab you're looking at. */
 function alerts(accounts: Account[], shadowedCount: number): string {
   const items: string[] = [];
@@ -221,11 +242,7 @@ function alerts(accounts: Account[], shadowedCount: number): string {
     // The cron gave up, so the countdown below is no longer the story — nothing
     // will renew this token and only a human can replace it.
     if (a.needsReconnect) {
-      items.push(
-        `<b>@${esc(a.username)} needs reconnecting.</b> Automatic token refresh failed
-         and won't be retried${a.reconnectReason ? `: ${esc(a.reconnectReason)}` : "."}
-         <a href="/?tab=settings#add-account">Reconnect</a> to resume sending.`,
-      );
+      items.push(reconnectBanner(a.username, a.reconnectReason));
       continue;
     }
 
