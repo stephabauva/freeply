@@ -25,7 +25,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      # Install scripts are how npm worms (Shai-Hulud) run; the tests pass without them.
+      - run: npm ci --ignore-scripts
 
       # Every installed package must carry a valid npm registry signature (and
       # its provenance attestation, where one is published). Catches a tarball
