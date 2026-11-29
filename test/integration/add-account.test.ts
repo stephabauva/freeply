@@ -10,6 +10,8 @@ const ID1 = "17841400000000001";
 const ID2 = "17841400000000002";
 
 let calls: Array<{ url: string; method: string }> = [];
+// Username Meta reports per account id; unlisted ids get the defaults below.
+let names: Record<string, string> = {};
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -29,13 +31,18 @@ function stubMeta(assigned: Response | (() => Response)) {
       }
       if (u.endsWith("/subscribed_apps")) return json(200, { success: true });
       const m = u.match(/v27\.0\/(\d+)\?/);
-      if (m) return json(200, { id: m[1], username: m[1] === ID1 ? "thehighzonelab" : "second" });
+      if (m) return json(200, { id: m[1], username: names[m[1]] ?? (m[1] === ID1 ? "thehighzonelab" : "second") });
       return json(404, {});
     }),
   );
 }
 
-async function post(path: string, fields: Record<string, string>, session = true) {
+async function post(
+  path: string,
+  fields: Record<string, string>,
+  session = true,
+  envOverride: Record<string, string> = {},
+) {
   const headers: Record<string, string> = {};
   if (session) {
     headers.cookie = sessionCookie(await createSession(FIXTURE_SECRETS.DASHBOARD_PASSWORD)).split(";")[0];
@@ -45,12 +52,45 @@ async function post(path: string, fields: Record<string, string>, session = true
   const ctx = createExecutionContext();
   const res = await worker.fetch(
     new Request(`https://freeply.test${path}`, { method: "POST", headers, body }),
-    env,
+    { ...env, ...envOverride },
     ctx,
   );
   await waitOnExecutionContext(ctx);
   return res;
 }
+
+async function callback(envOverride: Record<string, string> = {}) {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(
+    new Request("https://freeply.test/auth/callback?code=abc", {
+      headers: { cookie: sessionCookie(await createSession(FIXTURE_SECRETS.DASHBOARD_PASSWORD)).split(";")[0] },
+    }),
+    { ...env, ...envOverride },
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+// Mocks the Instagram-login code exchange; /me reports the given username.
+function stubOAuth(username: string) {
+  calls = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = input instanceof URL ? input.toString() : String(input);
+      calls.push({ url: u, method: init?.method ?? "GET" });
+      if (u.includes("/oauth/access_token")) return json(200, { access_token: "short", user_id: ID1 });
+      if (u.includes("ig_exchange_token")) return json(200, { access_token: "IGAA-long", expires_in: 5184000 });
+      if (u.includes("graph.instagram.com") && u.includes("/me")) {
+        return json(200, { id: "app-scoped", user_id: ID1, username });
+      }
+      if (u.endsWith("/subscribed_apps")) return json(200, { success: true });
+      return json(404, {});
+    }),
+  );
+}
+const subscribed = () => calls.some((c) => c.url.endsWith("/subscribed_apps"));
 
 const rows = async () =>
   (
@@ -67,6 +107,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  names = {};
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -142,6 +183,78 @@ describe("POST /accounts/add", () => {
     expect(calls.some((c) => c.url.startsWith("https://graph.instagram.com/v23.0/me"))).toBe(true);
     expect((await rows())[0]).toMatchObject({ ig_user_id: ID1, username: "igaa_user" });
     expect(await db.getAccountToken(env.DB, env.ENCRYPTION_KEY, ID1)).toBe(igToken);
+  });
+});
+
+describe("POST /accounts/add allow-list", () => {
+  it("stores nothing and subscribes nothing for a disallowed account", async () => {
+    names = { [ID1]: "someone_else" };
+    stubMeta(json(200, { data: [{ id: ID1 }] }));
+    const res = await post("/accounts/add", { access_token: TOKEN });
+
+    const loc = decodeURIComponent(res.headers.get("location") ?? "");
+    expect(loc).toContain("@someone_else is not on the allowed list (ALLOWED_IG_USERNAMES).");
+    expect(await rows()).toHaveLength(0);
+    expect(subscribed()).toBe(false);
+  });
+
+  it("connects only the allowed account of a mixed token and names the refused one", async () => {
+    names = { [ID2]: "someone_else" };
+    stubMeta(json(200, { data: [{ id: ID1 }, { id: ID2 }] }));
+    const res = await post("/accounts/add", { access_token: TOKEN });
+
+    expect((await rows()).map((r) => r.ig_user_id)).toEqual([ID1]);
+    expect(subscribed()).toBe(true);
+    expect(calls.some((c) => c.url.includes(`/${ID2}/subscribed_apps`))).toBe(false);
+    const loc = decodeURIComponent(res.headers.get("location") ?? "");
+    expect(loc).toContain("Connected @thehighzonelab. @someone_else is not on the allowed list");
+  });
+
+  it("refuses everything when the list is empty", async () => {
+    stubMeta(json(200, { data: [{ id: ID1 }] }));
+    const res = await post("/accounts/add", { access_token: TOKEN }, true, { ALLOWED_IG_USERNAMES: "" });
+
+    expect(res.headers.get("location")).toContain("error=");
+    expect(await rows()).toHaveLength(0);
+    expect(subscribed()).toBe(false);
+  });
+
+  it("refuses a look-alike username", async () => {
+    names = { [ID1]: "thehighzonelab.evil" };
+    stubMeta(json(200, { data: [{ id: ID1 }] }));
+    await post("/accounts/add", { access_token: TOKEN });
+    expect(await rows()).toHaveLength(0);
+    expect(await db.getAccountToken(env.DB, env.ENCRYPTION_KEY, ID1)).toBeNull();
+  });
+});
+
+describe("GET /auth/callback allow-list", () => {
+  it("connects an allowed account", async () => {
+    stubOAuth("thehighzonelab");
+    const res = await callback();
+
+    expect(res.status).toBe(302);
+    expect((await rows()).map((r) => r.ig_user_id)).toEqual([ID1]);
+    expect(subscribed()).toBe(true);
+  });
+
+  it("answers 403 and stores nothing for a disallowed account", async () => {
+    stubOAuth("someone_else");
+    const res = await callback();
+
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe("@someone_else is not on the allowed list (ALLOWED_IG_USERNAMES). Nothing was stored.");
+    expect(await rows()).toHaveLength(0);
+    expect(subscribed()).toBe(false);
+  });
+
+  it("refuses everything when the list is empty", async () => {
+    stubOAuth("thehighzonelab");
+    const res = await callback({ ALLOWED_IG_USERNAMES: "" });
+
+    expect(res.status).toBe(403);
+    expect(await rows()).toHaveLength(0);
+    expect(subscribed()).toBe(false);
   });
 });
 

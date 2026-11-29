@@ -21,6 +21,7 @@ import {
   publishIceBreakers,
   subscribeToComments,
 } from "./instagram";
+import { isAllowedUsername } from "./allowed";
 import { dataDeletionPage, privacyPage } from "./pages";
 
 export interface Env {
@@ -41,6 +42,8 @@ export interface Env {
   OPERATOR_EMAIL: string;
   // Operator's main privacy policy, linked from /privacy and /data-deletion. Empty = no link.
   SITE_PRIVACY_URL?: string;
+  // Comma-separated Instagram usernames that may be connected. Empty or unset refuses all.
+  ALLOWED_IG_USERNAMES?: string;
 }
 
 export { AccountDO } from "./account-do";
@@ -342,7 +345,16 @@ export default {
             `/?tab=settings&error=${encodeURIComponent(`Could not connect: ${found.error}`)}`,
           );
         }
+        const connected: string[] = [];
+        const refused: string[] = [];
         for (const { userId, username } of found.accounts) {
+          // Checked before anything is subscribed or stored: a token for someone
+          // else's account must leave no trace.
+          if (!isAllowedUsername(username, env.ALLOWED_IG_USERNAMES)) {
+            console.log(`refused ${userId}: not on the allowed list`);
+            refused.push(`@${username}`);
+            continue;
+          }
           const sub = await subscribeToComments(userId, token);
           if (!sub.ok) console.error(`webhook subscription failed for ${userId}:`, sub.error);
           await db.upsertAccount(env.DB, env.ENCRYPTION_KEY, {
@@ -350,9 +362,16 @@ export default {
             username,
             accessToken: token,
           });
+          connected.push(`@${username}`);
           console.log(`connected ${userId} via pasted token${sub.ok ? "" : " WITHOUT webhooks"}`);
         }
-        await db.rememberHost(env.DB, url.host);
+        if (connected.length) await db.rememberHost(env.DB, url.host);
+        if (refused.length) {
+          const msg =
+            (connected.length ? `Connected ${connected.join(", ")}. ` : "") +
+            `${refused.join(", ")} ${refused.length === 1 ? "is" : "are"} not on the allowed list (ALLOWED_IG_USERNAMES).`;
+          return redirect(`/?tab=settings&error=${encodeURIComponent(msg)}`);
+        }
         return redirect("/?tab=settings");
       }
 
@@ -494,6 +513,15 @@ async function handleAuthCallback(url: URL, env: Env): Promise<Response> {
 
   const { username, userId, expiresIn, accessToken } = result.account;
 
+  // Before anything is subscribed or stored, so a refused account leaves no trace.
+  if (!isAllowedUsername(username, env.ALLOWED_IG_USERNAMES)) {
+    console.log(`refused ${userId}: not on the allowed list`);
+    return new Response(
+      `${username ? `@${username}` : "This account"} is not on the allowed list (ALLOWED_IG_USERNAMES). Nothing was stored.`,
+      { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } },
+    );
+  }
+
   // Authorizing does not subscribe the account to webhooks. Without this the
   // connection looks complete and silently receives nothing.
   const sub = await subscribeToComments(userId, accessToken);
@@ -509,7 +537,7 @@ async function handleAuthCallback(url: URL, env: Env): Promise<Response> {
   // tracked links against: an account can't exist without passing through here.
   await db.rememberHost(env.DB, url.host);
 
-  console.log(`connected @${username} (${userId})${sub.ok ? "" : " WITHOUT webhooks"}`);
+  console.log(`connected ${userId}${sub.ok ? "" : " WITHOUT webhooks"}`);
   return redirectHome();
 }
 

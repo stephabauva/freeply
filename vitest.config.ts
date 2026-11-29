@@ -28,6 +28,9 @@ export default defineConfig({
           META_VERIFY_TOKEN: "test-verify-token",
           OPERATOR_EMAIL: "operator@example.test",
           SITE_PRIVACY_URL: "https://site.example.test/privacy/",
+          // Every username the connect-flow tests use ("second" is a second
+          // allowed account; tests that need a refused one use another name).
+          ALLOWED_IG_USERNAMES: "thehighzonelab,second,igaa_user,cash.builds,an_account",
         },
       },
     })),

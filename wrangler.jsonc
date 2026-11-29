@@ -21,6 +21,9 @@
     // The operator's main privacy policy, linked from /privacy and /data-deletion.
     // Leave empty for no link.
     "SITE_PRIVACY_URL": "https://thehighzonelab.com/privacy/",
+    // Only these Instagram accounts can be connected; an empty value refuses all.
+    // Changing it needs a redeploy, so a stolen dashboard password can't change it.
+    "ALLOWED_IG_USERNAMES": "thehighzonelab,thehighzonelab.fr,thehighzonelab.br",
   },
   "d1_databases": [
     {
