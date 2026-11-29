@@ -657,7 +657,7 @@ function campaignForm(
              value="${esc(v.iceBreaker)}" placeholder="Send me the free guide">
       <label for="dm">DM message <span class="muted">— {username} and {link} are substituted. If you set a link and don't use {link}, it's appended. In the button styles the link is not put in the first DM ({link} is removed) — it goes in the card.</span></label>
       <textarea id="dm" name="dm_message" required>${esc(v.dmMessage)}</textarea>
-      <label for="pub">Public reply <span class="muted">— blank to skip. Private replies land in Requests, so this is what gets them opened. Never contains the link.</span></label>
+      <label for="pub">Public reply <span class="muted">— blank to skip. Private replies land in Requests, so this is what gets them opened. Never contains the link. One per line to rotate 2–3 variations, so Instagram doesn't see the same comment repeated.</span></label>
       <textarea id="pub" name="public_reply">${esc(v.publicReply)}</textarea>
       <p><button class="primary" type="submit">${editing ? "Save changes" : "Create campaign"}</button>
          ${editing ? `<a href="/?tab=campaigns"><button type="button">Cancel</button></a>` : ""}</p>

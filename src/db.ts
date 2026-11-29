@@ -81,6 +81,23 @@ export const DM_STYLE_LIMITS = {
 /** How many button taps per person per campaign per day are acted on. */
 export const TAP_LIMIT_PER_DAY = 5;
 
+/**
+ * The public reply field may hold several replies, one per line; each comment
+ * gets one at random. Blank lines are ignored; nothing usable gives null.
+ */
+export function pickPublicReply(
+  text: string | null,
+  random: () => number = Math.random,
+): string | null {
+  const lines = (text ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return null;
+  const i = Math.min(lines.length - 1, Math.max(0, Math.floor(random() * lines.length)));
+  return lines[i];
+}
+
 export function toDmStyle(value: string | null | undefined): DmStyle {
   return value === "button" || value === "button_follow" ? value : "link";
 }

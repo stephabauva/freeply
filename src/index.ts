@@ -938,6 +938,7 @@ export async function handleComment(
   // to drive people to the DM; a link in the comments lets everyone take it
   // without ever messaging, which is the opposite of the point.
   const fillPublic = substitute;
+  const fillPublicReply = (picked: string | null) => (picked ? fillPublic(picked) : undefined);
 
   // Button styles: the link waits for the tap, so the first DM carries the text
   // and a button. A campaign without a link has nothing to put behind the
@@ -965,7 +966,7 @@ export async function handleComment(
           fallbackMessage: linkDm,
         }
       : {}),
-    publicReply: campaign.publicReply ? fillPublic(campaign.publicReply) : undefined,
+    publicReply: fillPublicReply(db.pickPublicReply(campaign.publicReply)),
     successStatus: source === "reconcile" ? "recovered" : "sent",
   });
 }
