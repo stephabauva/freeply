@@ -7,12 +7,9 @@
 
 # ---- Required ----
 
-# From the Instagram product → "API setup with Instagram login" panel.
-# NOT the pair in App settings → Basic; this panel has its own, and they are the
-# ones that matter. The Instagram app ID is the OAuth client_id for Business Login,
-# and the Instagram app secret is what Meta signs webhooks with.
-INSTAGRAM_APP_ID="your-instagram-app-id"
-INSTAGRAM_APP_SECRET="your-instagram-app-secret"
+# From the Meta app dashboard → App settings → Basic. The app secret is what Meta
+# signs webhooks with under Unified login; the app ID is not read by the Worker.
+META_APP_SECRET="your-meta-app-secret"
 
 # Any random string; must match what you paste into the Meta dashboard when you
 # set the webhook callback. Generate with: openssl rand -hex 24
@@ -36,8 +33,10 @@ OPERATOR_EMAIL="you@example.com"
 # side of the Cloudflare dashboard overview page.
 CLOUDFLARE_ACCOUNT_ID=""
 
-# From App settings → Basic. Nothing in src/ reads these — Instagram Business Login
-# runs entirely on the Instagram pair above — so setup won't block on them. They're
-# here for a Facebook-login flow this project doesn't have yet.
+# From App settings → Basic. Not read by the Worker; setup won't block on it.
 META_APP_ID=""
-META_APP_SECRET=""
+
+# Only for the original "API setup with Instagram login" connect flow, which new
+# Meta apps no longer get. Leave empty on Unified login.
+INSTAGRAM_APP_ID=""
+INSTAGRAM_APP_SECRET=""

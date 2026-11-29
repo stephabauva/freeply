@@ -1,4 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import worker from "../../src/index";
 import { FIXTURE_SECRETS, IG_USER_ID } from "../fixtures";
@@ -30,6 +31,8 @@ const PRETTY = JSON.stringify(PAYLOAD, null, 2);
 const COMPACT = JSON.stringify(PAYLOAD);
 
 async function sign(body: string, secret: string): Promise<string> {
+  // WebCrypto refuses a zero-length HMAC key; an attacker's own tooling would not.
+  if (secret === "") return `sha256=${createHmac("sha256", "").update(body).digest("hex")}`;
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -42,7 +45,11 @@ async function sign(body: string, secret: string): Promise<string> {
   return `sha256=${hex}`;
 }
 
-async function post(body: string, signature?: string): Promise<Response> {
+async function post(
+  body: string,
+  signature?: string,
+  envOverride: Partial<typeof env> = {},
+): Promise<Response> {
   const request = new Request("https://freeply.test/webhook", {
     method: "POST",
     headers: {
@@ -52,7 +59,7 @@ async function post(body: string, signature?: string): Promise<Response> {
     body,
   });
   const ctx = createExecutionContext();
-  const response = await worker.fetch(request, env, ctx);
+  const response = await worker.fetch(request, { ...env, ...envOverride }, ctx);
   // The handler answers Meta immediately and finishes the send in waitUntil.
   await waitOnExecutionContext(ctx);
   return response;
@@ -92,11 +99,26 @@ describe("POST /webhook signature", () => {
     expect((await post(COMPACT, "sha256=nope")).status).toBe(403);
   });
 
-  // Meta signs Instagram webhooks with the Instagram app secret. Using the Meta
-  // app secret looks right, verifies against nothing, and drops every event.
-  it("rejects a signature made with the Meta app secret", async () => {
-    const wrong = await sign(COMPACT, env.META_APP_SECRET);
-    expect((await post(COMPACT, wrong)).status).toBe(403);
+  // Unified login signs webhooks with the Meta app secret.
+  it("accepts a signature made with the Meta app secret (Unified login)", async () => {
+    const signature = await sign(COMPACT, env.META_APP_SECRET);
+    expect((await post(COMPACT, signature)).status).toBe(200);
+  });
+
+  // An HMAC keyed with "" is forgeable by anyone, so an unset secret must never match.
+  it("never accepts a signature keyed with an empty Instagram secret", async () => {
+    const empty = { INSTAGRAM_APP_SECRET: "" };
+    expect((await post(COMPACT, await sign(COMPACT, ""), empty)).status).toBe(403);
+    expect((await post(COMPACT, await sign(COMPACT, env.META_APP_SECRET), empty)).status).toBe(200);
+  });
+
+  it("rejects everything when both secrets are empty", async () => {
+    const empty = { META_APP_SECRET: "", INSTAGRAM_APP_SECRET: "" };
+    expect((await post(COMPACT, await sign(COMPACT, ""), empty)).status).toBe(403);
+    expect((await post(COMPACT, await sign(COMPACT, "test-meta-app-secret"), empty)).status).toBe(403);
+    expect(
+      (await post(COMPACT, await sign(COMPACT, FIXTURE_SECRETS.INSTAGRAM_APP_SECRET), empty)).status,
+    ).toBe(403);
   });
 
   it("rejects a body altered after signing", async () => {

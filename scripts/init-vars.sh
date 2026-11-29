@@ -8,7 +8,7 @@
 # The generated values are written straight into the file and never printed — not
 # to the terminal, not into an agent's transcript. Only names and lengths appear.
 #
-# What's left afterwards is the four Meta credentials, which you copy from the Meta
+# What's left afterwards is the Meta credentials, which you copy from the Meta
 # dashboard yourself, and OPERATOR_EMAIL. Then: npm run setup
 #
 # Safe to re-run: an existing value is never overwritten, so this can't orphan the
@@ -100,20 +100,22 @@ status_of() {
 
 echo
 echo "Still yours to fill in, by hand, in $VARS_FILE:"
-for name in INSTAGRAM_APP_ID INSTAGRAM_APP_SECRET OPERATOR_EMAIL; do
+for name in META_APP_ID META_APP_SECRET OPERATOR_EMAIL; do
   status_of "$name"
 done
 
 echo
 echo "Optional — setup won't block on these:"
-for name in CLOUDFLARE_ACCOUNT_ID META_APP_ID META_APP_SECRET; do
+for name in CLOUDFLARE_ACCOUNT_ID INSTAGRAM_APP_ID INSTAGRAM_APP_SECRET; do
   status_of "$name"
 done
 
 echo
-echo "The Instagram pair comes from your Meta app dashboard, under the Instagram"
-echo "product -> \"API setup with Instagram login\". README step 2 has a prompt that"
-echo "walks you through getting there. Copy them in yourself, then: npm run setup"
+echo "The Meta pair (META_APP_ID, META_APP_SECRET) is under App settings -> Basic in"
+echo "the Meta app dashboard. Copy them in yourself, then: npm run setup"
+echo
+echo "INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET are only for the old \"API setup with"
+echo "Instagram login\" flow, which new Meta apps no longer get."
 echo
 echo "CLOUDFLARE_ACCOUNT_ID is only needed if your Cloudflare login can see more"
 echo "than one account."

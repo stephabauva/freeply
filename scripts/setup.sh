@@ -26,14 +26,12 @@ CONFIG_FILE="wrangler.jsonc"
 DB_NAME="freeply"
 
 # Pushed to Cloudflare as encrypted secrets, and setup stops without them.
-REQUIRED=(INSTAGRAM_APP_ID INSTAGRAM_APP_SECRET
-          META_VERIFY_TOKEN ENCRYPTION_KEY DASHBOARD_PASSWORD)
+REQUIRED=(META_APP_SECRET META_VERIFY_TOKEN ENCRYPTION_KEY DASHBOARD_PASSWORD)
 
-# Pushed if present, ignored if not. Nothing in src/ reads either one — Instagram
-# Business Login runs entirely on the Instagram pair — so blocking setup on them
-# would gate a working install on two values that do nothing. Kept because they're
-# what a Facebook-login flow would need if this ever grows one.
-OPTIONAL=(META_APP_ID META_APP_SECRET)
+# Pushed if present, ignored if not. META_APP_ID isn't read by the Worker, and the
+# Instagram pair is only for the original "API setup with Instagram login" connect
+# flow, which new Meta apps no longer get — so none of them block setup.
+OPTIONAL=(META_APP_ID INSTAGRAM_APP_ID INSTAGRAM_APP_SECRET)
 
 # Needed, but not a secret — it's a plain var in wrangler.jsonc, shown on /privacy.
 CONFIG_VARS=(OPERATOR_EMAIL)
@@ -89,10 +87,10 @@ if [[ "$missing" -eq 1 ]]; then
   echo "Fill in the values marked MISSING above in $VARS_FILE, then re-run." >&2
   echo >&2
   echo "  META_VERIFY_TOKEN, ENCRYPTION_KEY, DASHBOARD_PASSWORD  ->  npm run init" >&2
-  echo "  INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET                 ->  Meta app dashboard," >&2
-  echo "                                                             Instagram product ->" >&2
-  echo "                                                             API setup with" >&2
-  echo "                                                             Instagram login" >&2
+  echo "  META_APP_SECRET (and META_APP_ID)                      ->  Meta app dashboard," >&2
+  echo "                                                             App settings -> Basic" >&2
+  echo "  (INSTAGRAM_APP_ID/SECRET are optional: only for the old \"API setup with" >&2
+  echo "   Instagram login\", which new Meta apps no longer get)" >&2
   echo "  OPERATOR_EMAIL                                         ->  your contact address," >&2
   echo "                                                             shown on /privacy" >&2
   exit 1

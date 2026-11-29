@@ -32,8 +32,9 @@ export interface Env {
   DASHBOARD_PASSWORD: string;
 
   META_APP_SECRET: string;
-  INSTAGRAM_APP_ID: string;
-  INSTAGRAM_APP_SECRET: string;
+  // Only for the original Instagram-login connect flow.
+  INSTAGRAM_APP_ID?: string;
+  INSTAGRAM_APP_SECRET?: string;
   META_VERIFY_TOKEN: string;
 
   OPERATOR_EMAIL: string;
@@ -125,7 +126,7 @@ export default {
 
     if (path === "/auth/start") {
       return Response.redirect(
-        authorizeUrl(env.INSTAGRAM_APP_ID, `${url.origin}/auth/callback`),
+        authorizeUrl(env.INSTAGRAM_APP_ID ?? "", `${url.origin}/auth/callback`),
         302,
       );
     }
@@ -453,8 +454,8 @@ async function handleAuthCallback(url: URL, env: Env): Promise<Response> {
 
   const result = await exchangeCodeForToken(
     code,
-    env.INSTAGRAM_APP_ID,
-    env.INSTAGRAM_APP_SECRET,
+    env.INSTAGRAM_APP_ID ?? "",
+    env.INSTAGRAM_APP_SECRET ?? "",
     `${url.origin}/auth/callback`,
   );
   if (!result.ok) {
@@ -506,15 +507,22 @@ async function receiveEvent(
   const raw = await request.arrayBuffer();
   const signature = request.headers.get("x-hub-signature-256");
 
-  // Meta signs with the *Instagram* app secret, not the Meta app secret.
-  const valid =
-    signature !== null &&
-    timingSafeEqual(await hmacHex(raw, env.INSTAGRAM_APP_SECRET), stripPrefix(signature));
+  // Unified login signs with the Meta app secret; the original Instagram-login flow
+  // signs with the Instagram app secret. Accept either, but never an empty one — an
+  // HMAC keyed with "" is forgeable by anyone.
+  let valid = false;
+  if (signature !== null) {
+    const given = stripPrefix(signature);
+    for (const secret of [env.META_APP_SECRET, env.INSTAGRAM_APP_SECRET]) {
+      if (!secret) continue;
+      if (timingSafeEqual(await hmacHex(raw, secret), given)) valid = true;
+    }
+  }
   if (!valid) {
     // Silent until now, which made a webhook Meta signed with the wrong secret
     // indistinguishable from one that never arrived — both look like nothing.
     console.error(
-      `webhook rejected: ${signature === null ? "no x-hub-signature-256 header" : "signature mismatch — check INSTAGRAM_APP_SECRET"}`,
+      `webhook rejected: ${signature === null ? "no x-hub-signature-256 header" : "signature mismatch — check META_APP_SECRET"}`,
     );
     return new Response("invalid signature", { status: 403 });
   }
