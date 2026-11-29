@@ -321,6 +321,67 @@ export async function getMe(accessToken: string): Promise<Me | null> {
   }
 }
 
+export async function getAssignedAccounts(
+  accessToken: string,
+): Promise<
+  | { ok: true; accounts: Array<{ userId: string; username: string }> }
+  | { ok: false; error: string }
+> {
+  if (usesInstagramLogin(accessToken)) {
+    const me = await getMe(accessToken);
+    if (!me) return { ok: false, error: "Meta refused this token." };
+    return { ok: true, accounts: [{ userId: me.userId, username: me.username }] };
+  }
+
+  const listUrl = new URL(`${FB_API}/me/assigned_instagram_accounts`);
+  listUrl.searchParams.set("access_token", accessToken);
+
+  let data: Array<{ id?: string; username?: string }> = [];
+  try {
+    const res = await fetch(listUrl);
+    let body: { data?: typeof data; error?: GraphError } = {};
+    try {
+      body = (await res.json()) as typeof body;
+    } catch {
+      // handled below by status
+    }
+    if (!res.ok || body.error) {
+      return { ok: false, error: describe(body.error) ?? `HTTP ${res.status}` };
+    }
+    data = body.data ?? [];
+  } catch {
+    return { ok: false, error: "network error" };
+  }
+
+  const accounts: Array<{ userId: string; username: string }> = [];
+  for (const entry of data) {
+    if (!entry.id) continue;
+    let username = entry.username ?? "";
+    try {
+      const url = new URL(`${FB_API}/${entry.id}`);
+      url.searchParams.set("fields", "id,username");
+      url.searchParams.set("access_token", accessToken);
+      const res = await fetch(url);
+      if (res.ok) {
+        const d = (await res.json()) as { username?: string };
+        if (d.username) username = d.username;
+      }
+    } catch {
+      // keep the fallback username
+    }
+    accounts.push({ userId: entry.id, username });
+  }
+
+  if (accounts.length === 0) {
+    return {
+      ok: false,
+      error:
+        "This token has no Instagram account assigned. Add the account to the configuration in Meta and generate the token again.",
+    };
+  }
+  return { ok: true, accounts };
+}
+
 export interface MediaStats {
   reach: number | null;
   likes: number | null;

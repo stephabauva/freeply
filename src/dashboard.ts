@@ -203,7 +203,7 @@ function alerts(accounts: Account[], shadowedCount: number): string {
       items.push(
         `<b>@${esc(a.username)} needs reconnecting.</b> Automatic token refresh failed
          and won't be retried${a.reconnectReason ? `: ${esc(a.reconnectReason)}` : "."}
-         <a href="/auth/start">Reconnect</a> to resume sending.`,
+         <a href="/?tab=settings#add-account">Reconnect</a> to resume sending.`,
       );
       continue;
     }
@@ -213,12 +213,12 @@ function alerts(accounts: Account[], shadowedCount: number): string {
     if (days < 0) {
       items.push(
         `<b>@${esc(a.username)}'s access expired.</b> Sending has stopped.
-         <a href="/auth/start">Reconnect</a> to resume.`,
+         <a href="/?tab=settings#add-account">Reconnect</a> to resume.`,
       );
     } else if (days <= 10) {
       items.push(
         `<b>@${esc(a.username)}'s access expires in ${days} day${days === 1 ? "" : "s"}.</b>
-         <a href="/auth/start">Reconnect</a> before it lapses — once expired, sending stops
+         <a href="/?tab=settings#add-account">Reconnect</a> before it lapses — once expired, sending stops
          until you do.`,
       );
     }
@@ -772,8 +772,8 @@ function settingsTab(accounts: Account[], campaigns: Campaign[]): string {
                 <div><b>@${esc(a.username)}</b><br>
                   <span class="small muted">${esc(a.igUserId)}</span> ${expiry(a)}</div>
                 <div style="display:flex;gap:.4rem">
-                  <a href="/auth/start"><button class="small"
-                     title="Re-runs authorization and replaces the stored access. Campaigns are kept.">Reconnect</button></a>
+                  <a href="/?tab=settings#add-account"><button class="small"
+                     title="Paste a new access token below. Campaigns are kept.">Reconnect</button></a>
                   <form method="post" action="/accounts/${esc(a.igUserId)}/delete"
                         onsubmit="return confirm('Disconnect @${esc(a.username)}?\\n\\nThis DELETES its campaigns as well. To refresh expiring access or pick up new permissions, use Reconnect instead.')">
                     <button class="danger small">Disconnect</button>
@@ -783,8 +783,13 @@ function settingsTab(accounts: Account[], campaigns: Campaign[]): string {
             )
             .join("")
     }
-    <p><a href="/auth/start"><button class="primary">Connect an Instagram account</button></a>
-       <span class="small muted">Reconnecting an existing account keeps its campaigns.</span></p>
+    <form method="post" action="/accounts/add" id="add-account">
+      <label for="access_token">Access token</label>
+      <input type="password" id="access_token" name="access_token" autocomplete="off" required>
+      <p><button class="primary">Add account</button></p>
+      <p class="small muted">Paste the access token from your Meta app → Instagram API → API setup with Unified login → Generate access tokens. Pasting a new token for a connected account replaces it and keeps its campaigns.</p>
+    </form>
+    <p class="small muted"><a href="/auth/start">Connect with Instagram login instead</a> (older Meta apps only).</p>
 
     <h2>Send history</h2>
     <div class="card">

@@ -15,6 +15,7 @@ import {
   MAX_ICE_BREAKERS,
   authorizeUrl,
   exchangeCodeForToken,
+  getAssignedAccounts,
   getMediaStats,
   getRecentMedia,
   publishIceBreakers,
@@ -325,6 +326,31 @@ export default {
         const removed = await db.deleteOrphanLinks(env.DB);
         console.log(`pruned ${removed} unused link(s)`);
         return redirect("/?tab=campaigns");
+      }
+
+      if (path === "/accounts/add") {
+        const token = s("access_token");
+        if (!token) {
+          return redirect(`/?tab=settings&error=${encodeURIComponent("Paste an access token first.")}`);
+        }
+        const found = await getAssignedAccounts(token);
+        if (!found.ok) {
+          return redirect(
+            `/?tab=settings&error=${encodeURIComponent(`Could not connect: ${found.error}`)}`,
+          );
+        }
+        for (const { userId, username } of found.accounts) {
+          const sub = await subscribeToComments(userId, token);
+          if (!sub.ok) console.error(`webhook subscription failed for ${userId}:`, sub.error);
+          await db.upsertAccount(env.DB, env.ENCRYPTION_KEY, {
+            igUserId: userId,
+            username,
+            accessToken: token,
+          });
+          console.log(`connected ${userId} via pasted token${sub.ok ? "" : " WITHOUT webhooks"}`);
+        }
+        await db.rememberHost(env.DB, url.host);
+        return redirect("/?tab=settings");
       }
 
       const accountDelete = path.match(/^\/accounts\/([^/]+)\/delete$/);
