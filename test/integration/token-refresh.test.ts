@@ -43,13 +43,14 @@ async function account(
     lastRefreshedAt?: number | null;
     connectedAt?: number;
     needsReconnect?: boolean;
+    token?: string;
   } = {},
 ): Promise<void> {
   const now = Date.now();
   await db.upsertAccount(env.DB, env.ENCRYPTION_KEY, {
     igUserId: IG_USER_ID,
     username: "cash.builds",
-    accessToken: OLD_TOKEN,
+    accessToken: over.token ?? OLD_TOKEN,
     expiresIn: 60 * 24 * 60 * 60,
   });
   await env.DB.prepare(
@@ -191,6 +192,23 @@ describe("token refresh cron", () => {
 
     expect(calls).toHaveLength(0);
     expect(await token()).toBe(OLD_TOKEN);
+  });
+
+  /** Unified-login tokens never expire; ig_refresh_token would refuse one with an auth error. */
+  it("never calls Meta for a never-expiring Unified-login token", async () => {
+    await account({
+      token: "EAA-unified-login-token",
+      expiresAt: null,
+      lastRefreshedAt: null,
+      connectedAt: Date.now() - 59 * DAY,
+    });
+    stubMeta(() => json(400, { error: { code: 190, type: "OAuthException", message: "nope" } }));
+
+    await refreshTokens(env);
+
+    expect(calls).toEqual([]);
+    expect(await token()).toBe("EAA-unified-login-token");
+    expect((await stored()).needsReconnect).toBe(0);
   });
 
   it("stops asking about an account already waiting on a reconnect", async () => {

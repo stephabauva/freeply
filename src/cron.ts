@@ -10,7 +10,7 @@
 
 import * as db from "./db";
 import { type CommentEvent, type Env, handleComment, matchesKeyword } from "./index";
-import { listRecentComments, listRecentMedia, refreshLongLivedToken } from "./instagram";
+import { listRecentComments, listRecentMedia, refreshLongLivedToken, usesInstagramLogin } from "./instagram";
 
 const DAY_MS = 86_400_000;
 
@@ -92,6 +92,11 @@ export async function refreshTokens(env: Env): Promise<void> {
     if (!token) {
       await db.markNeedsReconnect(env.DB, account.igUserId, "stored token could not be decrypted");
       console.error(`token refresh: ${label} token won't decrypt — reconnect required`);
+      continue;
+    }
+
+    if (!usesInstagramLogin(token)) {
+      console.log(`token refresh: ${label} uses a token that doesn't expire, skipped`);
       continue;
     }
 
