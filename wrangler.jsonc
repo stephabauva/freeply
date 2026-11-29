@@ -18,6 +18,9 @@
     // writes your OPERATOR_EMAIL from .dev.vars into this line — don't edit it by
     // hand, and don't commit the result.
     "OPERATOR_EMAIL": "you@example.com",
+    // The operator's main privacy policy, linked from /privacy and /data-deletion.
+    // Leave empty for no link.
+    "SITE_PRIVACY_URL": "https://thehighzonelab.com/privacy/",
   },
   "d1_databases": [
     {

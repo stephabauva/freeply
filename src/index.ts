@@ -39,6 +39,8 @@ export interface Env {
   META_VERIFY_TOKEN: string;
 
   OPERATOR_EMAIL: string;
+  // Operator's main privacy policy, linked from /privacy and /data-deletion. Empty = no link.
+  SITE_PRIVACY_URL?: string;
 }
 
 export { AccountDO } from "./account-do";
@@ -60,8 +62,10 @@ export default {
     // and a contact page Meta requires is worse carrying a fake address than none.
     const configured = env.OPERATOR_EMAIL === "you@example.com" ? "" : env.OPERATOR_EMAIL;
     const operator = configured || "the operator of this instance";
-    if (path === "/privacy") return privacyPage(operator, url.host);
-    if (path === "/data-deletion") return dataDeletionPage(operator, url.host);
+    // Only an https URL is linked; anything else is treated as unset.
+    const sitePrivacyUrl = env.SITE_PRIVACY_URL?.startsWith("https://") ? env.SITE_PRIVACY_URL : "";
+    if (path === "/privacy") return privacyPage(operator, url.host, sitePrivacyUrl);
+    if (path === "/data-deletion") return dataDeletionPage(operator, url.host, sitePrivacyUrl);
 
     if (path.startsWith("/l/")) {
       const code = path.slice(3);

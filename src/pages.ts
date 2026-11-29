@@ -27,61 +27,87 @@ function page(title: string, body: string): Response {
   );
 }
 
-export function privacyPage(operator: string, host: string): Response {
+// `host` comes from the request's Host header, so nothing interpolated is trusted.
+function esc(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function privacyPage(operator: string, host: string, sitePrivacyUrl = ""): Response {
+  const url = esc(sitePrivacyUrl);
+  const site = sitePrivacyUrl
+    ? `\nThis page covers only that tool. The operator's main privacy policy, which also applies, is at <a href="${url}">${url}</a>.`
+    : "";
   return page(
     "Privacy Policy",
     `<h1>Privacy Policy</h1>
-<p class="sub">For the Freeply instance at ${host}</p>
+<p class="sub">For the Freeply instance at ${esc(host)}</p>
 
 <p>This is a self-hosted, single-operator installation of
-<a href="https://github.com/">Freeply</a>, an open-source tool that sends an
-Instagram private reply when someone comments on the operator's own posts.
-It is not a service offered to the public and does not accept sign-ups.</p>
+<a href="https://github.com/stephabauva/freeply">Freeply</a>, an open-source tool that sends an
+Instagram private reply when someone comments a keyword on the operator's own posts.
+It is not a service offered to the public and does not accept sign-ups.${site}</p>
 
-<h2>What is collected</h2>
-<p>When you comment on a post belonging to an Instagram account connected to this
-instance, Instagram sends this instance a notification containing your Instagram
-user ID, your username, the text of your comment, and the ID of the post. If your
-comment matches a configured keyword, that information is stored so a reply can be
-sent and so you are not messaged twice for the same campaign.</p>
-<p>Access tokens for the operator's own Instagram accounts are stored encrypted.</p>
+<h2>What Instagram sends</h2>
+<p>When you comment on a post of an Instagram account connected here (or reply to its
+story, or tap one of its conversation starters), Instagram notifies this instance with
+your Instagram user ID, your username, the text of your comment or message, and the ID
+of the post. The text is read only to check it against the configured keywords and is
+not stored.</p>
+
+<h2>What is kept</h2>
+<p>If a reply is sent to you (or attempted), this instance records your Instagram user
+ID, your username, the IDs of your comment and of the post, the time, and whether the
+reply went through. That record exists so you are never messaged twice for the same
+campaign, and so the operator can count replies.</p>
+
+<h2>How long</h2>
+<p>Every one of those records is deleted automatically after 30 days.</p>
 
 <h2>What is not collected</h2>
-<p>No tracking pixels, advertising identifiers, analytics, or third-party sharing.
-Your data is never sold, and is not used to build a profile of you. If a reply
-contains a shortened link, only an aggregate click count is recorded — not who
-clicked.</p>
+<p>No comment or message text, no browser or device information, no tracking pixels,
+advertising identifiers or analytics, and no third-party sharing. Your data is never
+sold, never used to build a profile of you, and your contact is never reused for
+marketing. If a reply contains a tracked short link from this instance, only an
+aggregate click count per link is recorded — not who clicked. Untracked links go
+straight to their destination and nothing is recorded.</p>
 
 <h2>Where it lives</h2>
-<p>On Cloudflare infrastructure controlled by the operator. Nothing is sent to any
-other processor apart from Meta, which is the source of the data.</p>
-
-<h2>Retention</h2>
-<p>Send records are kept so duplicate messages can be avoided, and are pruned
-automatically after 30 days.</p>
+<p>On Cloudflare infrastructure controlled by the operator. Nothing is sent to any other
+processor apart from Meta, which is the source of the data. Technical logs record event
+types, outcomes and IDs only — never text or usernames. Access tokens for the
+operator's own Instagram accounts are stored encrypted.</p>
 
 <h2>Your rights</h2>
 <p>You can request access to or deletion of any data this instance holds about you.
 See the <a href="/data-deletion">data deletion instructions</a>.</p>
 
-<footer>Contact: ${operator}</footer>`,
+<footer>Contact: ${esc(operator)}</footer>`,
   );
 }
 
-export function dataDeletionPage(operator: string, host: string): Response {
+export function dataDeletionPage(operator: string, host: string, sitePrivacyUrl = ""): Response {
+  const url = esc(sitePrivacyUrl);
+  const site = sitePrivacyUrl
+    ? `\n<p>The operator's main privacy policy is at <a href="${url}">${url}</a>.</p>\n`
+    : "";
   return page(
     "Data Deletion Instructions",
     `<h1>Data Deletion Instructions</h1>
-<p class="sub">For the Freeply instance at ${host}</p>
+<p class="sub">For the Freeply instance at ${esc(host)}</p>
 
 <p>To have any data this instance holds about you deleted, email
-<strong>${operator}</strong> from any address and include the Instagram username
+<strong>${esc(operator)}</strong> from any address and include the Instagram username
 you commented from.</p>
 
-<p>The only data held about a commenter is: your Instagram user ID, your username,
-the comment that triggered a reply, and a timestamp. All of it is deleted on
-request, and records are pruned automatically after 30 days regardless.</p>
-
+<p>The only data held about you is your Instagram user ID, your username, the IDs of
+your comment and of the post, the time, and whether a reply was sent. All of it is
+deleted on request, and automatically after 30 days regardless.</p>
+${site}
 <h2>If you are the operator</h2>
 <p>Disconnecting an Instagram account removes its stored access token. Deleting a
 campaign removes its send history.</p>
