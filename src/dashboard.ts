@@ -337,13 +337,14 @@ function overviewTab(
         )
         .join("")}
     </div>
+    <p class="muted small" style="margin:.4rem 0 0">Last 30 days — older send records are deleted daily.</p>
 
     <h2>Post performance</h2>
     ${
       posts.length === 0
         ? `<div class="card muted">No posts have produced DMs yet.</div>`
         : `<div class="card scroll"><table>
-            <tr><th>Post</th><th>Reach</th><th>Likes</th><th>Comments</th><th>DMs</th><th>DM rate</th></tr>
+            <tr><th>Post</th><th>Reach</th><th>Likes</th><th>Comments</th><th>DMs (30 days)</th><th>DM rate</th></tr>
             ${posts
               .map((p) => {
                 const caption = (p.caption ?? "").replace(/\s+/g, " ").trim();
@@ -720,7 +721,7 @@ function linksTab(links: Link[], host: string): string {
       links.length === 0
         ? `<div class="card muted">No links yet — add one to a campaign and it appears here.</div>`
         : `<div class="card scroll"><table>
-            <tr><th>Campaign</th><th>Short</th><th>Target</th><th>DMs</th><th>Clicks</th><th>CTR</th><th></th></tr>
+            <tr><th>Campaign</th><th>Short</th><th>Target</th><th>DMs (30 days)</th><th>Clicks</th><th>CTR</th><th></th></tr>
             ${links
               .map((l) => {
                 const dms = l.dmsSent ?? 0;
