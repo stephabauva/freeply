@@ -1,0 +1,26 @@
+# Version updates wait 7 days after a release before Dependabot proposes it.
+# Worm waves on npm (Shai-Hulud and its successors) are usually caught and
+# unpublished within days, so a week-old version has survived that window.
+#
+# GitHub does not apply cooldown to *security* updates: those PRs still open
+# immediately and can propose a version published hours ago. Check the
+# version's publish date before merging one, and wait out the 7 days unless
+# the advisory is critical and actually reachable here (dev tools only — the
+# deployed Worker has no npm dependencies).
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    # package.json pins exact versions; keep them exact.
+    versioning-strategy: increase
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
