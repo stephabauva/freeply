@@ -48,12 +48,47 @@ const MAX_RECOVERIES_PER_RUN = 25;
  */
 const MAX_ACCOUNTS_PER_RUN = 5;
 
+/**
+ * How long a send-log row is kept. Each row holds a commenter's Instagram ID and
+ * username, so it is personal data: 30 days matches the privacy page and the
+ * Durable Object's dedupe pruning (`PRUNE_AFTER_MS`). Reconciliation only looks
+ * back ~8 days, so it never needs a row this old.
+ */
+const SEND_LOG_RETENTION_MS = 30 * DAY_MS;
+
 /** Stop re-attempting a comment that has failed this many times. */
 const MAX_RECOVERY_FAILURES = 3;
 
 export async function scheduled(controller: ScheduledController, env: Env): Promise<void> {
-  if (controller.cron === TOKEN_REFRESH_CRON) await refreshTokens(env);
-  else await reconcile(env);
+  if (controller.cron === TOKEN_REFRESH_CRON) {
+    // Independent jobs sharing a cron: a refresh that throws must not leave
+    // personal data past its retention, and a failed delete must not skip the
+    // refresh that keeps tokens alive. Prune is called here, not from
+    // refreshTokens, which returns early when nothing is expiring.
+    try {
+      await refreshTokens(env);
+    } catch (err) {
+      console.error("token refresh failed:", err);
+    }
+    try {
+      await pruneSendLog(env);
+    } catch (err) {
+      console.error("send log prune failed:", err);
+    }
+  } else await reconcile(env);
+}
+
+/* ----------------------------------------------------------------- prune */
+
+/**
+ * Deletes send-log rows past retention. Dedupe lives in the Durable Object, not
+ * D1, so pruning the log cannot cause anyone to be messaged twice. Logs only a
+ * count — never usernames or IDs.
+ */
+export async function pruneSendLog(env: Env, now = Date.now()): Promise<number> {
+  const deleted = await db.pruneSends(env.DB, now - SEND_LOG_RETENTION_MS);
+  if (deleted > 0) console.log(`send log: deleted ${deleted} row(s) older than 30 days`);
+  return deleted;
 }
 
 /* --------------------------------------------------------------- refresh */

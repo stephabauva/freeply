@@ -926,6 +926,16 @@ export async function clearSends(db: D1Database, campaignId?: string): Promise<n
 }
 
 /**
+ * Deletes send-log rows created before `olderThan` (epoch ms). Same reasoning as
+ * `clearSends`: dedupe lives in the Durable Object, so pruning the log cannot
+ * cause anyone to be messaged twice.
+ */
+export async function pruneSends(db: D1Database, olderThan: number): Promise<number> {
+  const result = await db.prepare(`DELETE FROM sends WHERE created_at < ?`).bind(olderThan).run();
+  return result.meta.changes ?? 0;
+}
+
+/**
  * `sent` counts every delivered DM, recovered ones included — the headline
  * number should be how many people got the message, not how they got it.
  * `recovered` is broken out separately because it measures something else: how
