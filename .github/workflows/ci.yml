@@ -32,6 +32,6 @@ jobs:
       - run: npm run typecheck
 
       # Runs against workerd, real D1 and a real Durable Object via
-      # @cloudflare/vitest-pool-workers. No network and no secrets: the bindings
+      # @cloudflare/vitest-plugin. No network and no secrets: the bindings
       # in vitest.config.ts are fixtures, and .dev.vars is never committed.
       - run: npm test
