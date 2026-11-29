@@ -27,6 +27,13 @@ jobs:
 
       - run: npm ci
 
+      # Every installed package must carry a valid npm registry signature (and
+      # its provenance attestation, where one is published). Catches a tarball
+      # that didn't come from the registry, or was altered after publishing,
+      # which npm ci's integrity check alone can't tell apart from a lockfile
+      # written against the tampered copy.
+      - run: npm audit signatures
+
       # Fails the build on any tsc error. A type that doesn't hold is a Worker
       # that throws at 3am, not a lint warning.
       - run: npm run typecheck
