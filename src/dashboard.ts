@@ -1,4 +1,5 @@
 import type { Account, Campaign, Link, MediaItem, PostPerformance, Send } from "./db";
+import { htmlHeaders } from "./headers";
 import { MAX_ICE_BREAKERS } from "./instagram";
 
 export function esc(s: unknown): string {
@@ -117,13 +118,28 @@ a:has(.post) { text-decoration: none; color: inherit; }
 a:has(.post):hover span { color: var(--accent); }
 `;
 
+/**
+ * One static listener instead of inline onsubmit/onclick handlers, which a strict
+ * CSP blocks. Forms and buttons opt in with data-confirm. The submitter check
+ * lets a button confirm without its form's other buttons doing so. Any edit here
+ * changes CONFIRM_SCRIPT_HASH; a test fails until it's updated.
+ */
+export const CONFIRM_SCRIPT = `
+document.addEventListener("submit", function (e) {
+  var el = e.submitter && e.submitter.getAttribute("data-confirm") ? e.submitter : e.target;
+  var msg = el.getAttribute && el.getAttribute("data-confirm");
+  if (msg && !confirm(msg)) e.preventDefault();
+}, true);
+`;
+export const CONFIRM_SCRIPT_HASH = "tu7ryOB/YqDVsiy2hnYwev10OOLsG7PD8NMGaUcez30=";
+
 function page(title: string, body: string): Response {
   return new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
       `<meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<title>${esc(title)} — Freeply</title><style>${STYLE}</style></head>` +
-      `<body><div class="wrap">${body}</div></body></html>`,
-    { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
+      `<body><div class="wrap">${body}</div><script>${CONFIRM_SCRIPT}</script></body></html>`,
+    { headers: htmlHeaders({ scriptHashes: [CONFIRM_SCRIPT_HASH], noStore: true }) },
   );
 }
 
@@ -620,7 +636,7 @@ function campaignsTab(
                       <button class="small">${c.active ? "Pause" : "Activate"}</button>
                     </form>
                     <form method="post" action="/campaigns/${esc(c.id)}/delete" class="inline"
-                          onsubmit="return confirm('Delete ${esc(c.name)}?\\n\\nIts send history and post performance go with it.')">
+                          data-confirm="${esc(`Delete ${c.name}?\n\nIts send history and post performance go with it.`)}">
                       <button class="danger small">Delete</button>
                     </form>
                   </div>
@@ -729,7 +745,7 @@ function linksTab(links: Link[], host: string): string {
                     l.campaignName
                       ? `<span class="small muted" title="In use by ${esc(l.campaignName)} — delete or repoint that campaign first.">in use</span>`
                       : `<form method="post" action="/links/${esc(l.id)}/delete" class="inline"
-                             onsubmit="return confirm('Delete this link?\n\nAnyone who already received it gets a dead URL.')">
+                             data-confirm="${esc("Delete this link?\n\nAnyone who already received it gets a dead URL.")}">
                            <button class="danger small">Delete</button></form>`
                   }</td>
                 </tr>`;
@@ -775,7 +791,7 @@ function settingsTab(accounts: Account[], campaigns: Campaign[]): string {
                   <a href="/?tab=settings#add-account"><button class="small"
                      title="Paste a new access token below. Campaigns are kept.">Reconnect</button></a>
                   <form method="post" action="/accounts/${esc(a.igUserId)}/delete"
-                        onsubmit="return confirm('Disconnect @${esc(a.username)}?\\n\\nThis DELETES its campaigns as well. To refresh expiring access or pick up new permissions, use Reconnect instead.')">
+                        data-confirm="${esc(`Disconnect @${a.username}?\n\nThis DELETES its campaigns as well. To refresh expiring access or pick up new permissions, use Reconnect instead.`)}">
                     <button class="danger small">Disconnect</button>
                   </form>
                 </div>
@@ -809,7 +825,7 @@ function settingsTab(accounts: Account[], campaigns: Campaign[]): string {
                  </select>
                </div>
                <button class="danger"
-                 onclick="return confirm('Clear send history?\\n\\nThis permanently deletes those records and the post performance built from them. It cannot be undone.')">
+                 data-confirm="${esc("Clear send history?\n\nThis permanently deletes those records and the post performance built from them. It cannot be undone.")}">
                  Clear history
                </button>
              </form>`
@@ -834,7 +850,7 @@ function settingsTab(accounts: Account[], campaigns: Campaign[]): string {
               .map(
                 (a) => `<form method="post" action="/dedupe/clear" class="inline">
                   <input type="hidden" name="ig_user_id" value="${esc(a.igUserId)}">
-                  <button onclick="return confirm('Forget everyone already messaged from @${esc(a.username)}?')">
+                  <button data-confirm="${esc(`Forget everyone already messaged from @${a.username}?`)}">
                     Reset dedupe for @${esc(a.username)}
                   </button>
                 </form>`,

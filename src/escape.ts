@@ -20,6 +20,8 @@
  * keep. An unexplained delay costs more conversions than one clear sentence.
  */
 
+import { htmlHeaders } from "./headers";
+
 const IN_APP =
   /Instagram|FBAN|FBAV|FB_IAB|FBIOS|Messenger|Line\/|MicroMessenger|TikTok|Twitter/i;
 
@@ -44,46 +46,13 @@ function isIOS(userAgent: string): boolean {
 }
 
 /**
- * A page that tries to hand the URL to the real browser, then gets out of the
- * way. Anyone it fails for still sees a normal link they can tap or copy.
+ * Static so its hash can go in the CSP; the per-link values arrive in the JSON
+ * block above it. Any edit here changes ESCAPE_SCRIPT_HASH; a test fails until
+ * it's updated.
  */
-export function escapePage(target: string, userAgent: string): Response {
-  const ios = isIOS(userAgent);
-
-  // Attempted automatically; both fail silently if the scheme isn't handled.
-  const escapeUrl = ios
-    ? `x-safari-${target}`
-    : `intent://${target.replace(/^https?:\/\//, "")}#Intent;scheme=https;package=com.android.chrome;end`;
-
-  const json = JSON.stringify({ target, escapeUrl, ios });
-
-  return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Opening…</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
-    font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif;
-    background:#fbfbfa; color:#1a1a18; padding:2rem; text-align:center; }
-  @media (prefers-color-scheme: dark) { body { background:#16161a; color:#ececE8; } }
-  .box { max-width: 22rem; }
-  a.btn { display:inline-block; margin-top:1rem; padding:.7rem 1.3rem; border-radius:8px;
-    background:#b4491f; color:#fff; text-decoration:none; font-weight:500; }
-  p { opacity:.7; font-size:.9rem; }
-  .hint { display:none; margin-top:1.25rem; font-size:.85rem; opacity:.85; }
-  .hint b { opacity:1; }
-  .url { word-break:break-all; font-size:.8rem; opacity:.5; margin-top:1.5rem; }
-</style></head>
-<body><div class="box">
-  <p id="msg">Opening…</p>
-  <a class="btn" id="go" href="${escapeHtml(target)}">Continue</a>
-  <p id="hint" class="hint"></p>
-  <div class="url">${escapeHtml(target)}</div>
-</div>
-<script>
+export const ESCAPE_SCRIPT = `
 (function () {
-  var d = ${json};
+  var d = JSON.parse(document.getElementById("d").textContent);
 
   // Executing at all proves a real browser rather than a link preview fetcher,
   // so this is also what makes the click count.
@@ -111,9 +80,56 @@ export function escapePage(target: string, userAgent: string): Response {
     window.location.replace(d.target);
   }, 900);
 })();
-</script></body></html>`,
+`;
+export const ESCAPE_SCRIPT_HASH = "rndGDUOxFkohcGq/WADaGGvd53aftPP2+KuSXitsFfQ=";
+
+/**
+ * A page that tries to hand the URL to the real browser, then gets out of the
+ * way. Anyone it fails for still sees a normal link they can tap or copy.
+ */
+export function escapePage(target: string, userAgent: string): Response {
+  const ios = isIOS(userAgent);
+
+  // Attempted automatically; both fail silently if the scheme isn't handled.
+  const escapeUrl = ios
+    ? `x-safari-${target}`
+    : `intent://${target.replace(/^https?:\/\//, "")}#Intent;scheme=https;package=com.android.chrome;end`;
+
+  // A data block, not code, so CSP doesn't apply to it — but a URL containing
+  // </script> must still not be able to close it.
+  const safeJson = JSON.stringify({ target, escapeUrl, ios })
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+
+  return new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Opening…</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+    font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif;
+    background:#fbfbfa; color:#1a1a18; padding:2rem; text-align:center; }
+  @media (prefers-color-scheme: dark) { body { background:#16161a; color:#ececE8; } }
+  .box { max-width: 22rem; }
+  a.btn { display:inline-block; margin-top:1rem; padding:.7rem 1.3rem; border-radius:8px;
+    background:#b4491f; color:#fff; text-decoration:none; font-weight:500; }
+  p { opacity:.7; font-size:.9rem; }
+  .hint { display:none; margin-top:1.25rem; font-size:.85rem; opacity:.85; }
+  .hint b { opacity:1; }
+  .url { word-break:break-all; font-size:.8rem; opacity:.5; margin-top:1.5rem; }
+</style></head>
+<body><div class="box">
+  <p id="msg">Opening…</p>
+  <a class="btn" id="go" href="${escapeHtml(target)}">Continue</a>
+  <p id="hint" class="hint"></p>
+  <div class="url">${escapeHtml(target)}</div>
+</div>
+<script type="application/json" id="d">${safeJson}</script>
+<script>${ESCAPE_SCRIPT}</script></body></html>`,
     {
-      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      headers: htmlHeaders({ scriptHashes: [ESCAPE_SCRIPT_HASH], connectSelf: true, noStore: true }),
     },
   );
 }

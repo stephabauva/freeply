@@ -3,6 +3,7 @@
  * can be published, and a data-deletion URL for the Instagram permissions.
  * Serving them from the Worker keeps them on the same domain as the webhook.
  */
+import { htmlHeaders } from "./headers";
 
 const STYLE = `
   :root { color-scheme: light dark; }
@@ -22,7 +23,7 @@ function page(title: string, body: string): Response {
     `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
       `<meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<title>${title}</title><style>${STYLE}</style></head><body>${body}</body></html>`,
-    { headers: { "content-type": "text/html; charset=utf-8" } },
+    { headers: htmlHeaders({}) },
   );
 }
 
