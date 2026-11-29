@@ -31,6 +31,12 @@ can read end to end.
   routes straight to that campaign.
 - A dashboard at `/` for campaigns, links, the send log, and connecting accounts.
 
+**How this fork runs.** The Meta app uses **API setup with Unified login**: a business
+portfolio, a system user, and tokens that never expire, called on `graph.facebook.com`.
+It is served only on its own domain, `dm.thehighzonelab.com`, and only the accounts and
+link domains listed in `wrangler.jsonc` are accepted (see
+[Locking it down](#locking-it-down)).
+
 **What it costs**
 
 Nothing, on Cloudflare's published free tier. Checked 24 July 2026: Workers Free is
@@ -50,7 +56,7 @@ multi-tenant mode, no billing, and no DM inbox.
 
 ## Before you start
 
-Exactly one thing on the Instagram side: **the account must be a professional account**
+On the Instagram side: **the account must be a professional account**
 (Business or Creator — either works). Switch it in the Instagram app under
 Settings → Account type and tools → Switch to professional account. It's free.
 
@@ -58,10 +64,9 @@ What you do **not** need, despite what half the internet says:
 
 | | |
 |---|---|
-| A Facebook Page | Not required. Pages are required for *Instagram API with Facebook Login*; this project uses *Instagram API with Instagram Login*, which explicitly doesn't need one. |
-| A Meta business portfolio | Not required for running your own accounts. Skip it at app creation; attach one later if you ever need to. |
+| A Meta business portfolio | **Required** for Unified login. Create one, or reuse yours. |
 | Business verification | Not required — that's an App Review prerequisite, and you're not submitting. |
-| A domain | Not required. Freeply runs on the free `*.workers.dev` hostname. Point it at your own domain later if you'd rather tracked links carry your name. |
+| A domain | **Required here.** This fork is served only on the custom-domain route in `wrangler.jsonc` (`dm.thehighzonelab.com`). `workers_dev` and `preview_urls` are off, so there is no `*.workers.dev` address. |
 | App Review | Not required while the accounts are yours. Add them as testers on your own app and Standard Access covers it. |
 | A personal Instagram account | Won't work. This is the one thing you must change. |
 
@@ -110,34 +115,37 @@ every step, or if something in the short way went sideways.
 
 ### 1. Cloudflare
 
-Nothing to edit. Freeply deploys to the free `*.workers.dev` hostname Cloudflare gives
-every Worker, and that hostname works as the Meta webhook callback, the OAuth redirect,
-and the tracked-link host. Your D1 database is created for you on first setup, and its
-id is written into `wrangler.jsonc` locally — that edit is yours and shouldn't be
+Freeply is served only on the custom-domain route in `wrangler.jsonc`
+(`dm.thehighzonelab.com`, with `workers_dev: false` and `preview_urls: false`). That
+host is the Meta webhook callback, the tracked-link host, and the dashboard URL. The zone
+must be on your Cloudflare account. Your D1 database is created for you on first setup,
+and its id is written into `wrangler.jsonc` locally — that edit is yours and shouldn't be
 committed.
 
 ```bash
 node -v                 # 22 or newer; wrangler requires it
-npm install
+npm ci --ignore-scripts
 npx wrangler login      # skip if wrangler whoami already prints an account
 ```
 
-Two account-level things worth settling now, because otherwise they surface as a failed
-deploy in step 3:
+**More than one Cloudflare account?** `wrangler whoami` will list them. Put the one you
+want in `.dev.vars` as `CLOUDFLARE_ACCOUNT_ID` — it's on the right-hand side of the
+dashboard overview — or wrangler won't know which to deploy to.
 
-- **A workers.dev subdomain.** New Cloudflare accounts don't have one, and the free
-  hostname needs it. Register it once at dash.cloudflare.com → Compute (Workers & Pages).
-- **More than one Cloudflare account?** `wrangler whoami` will list them. Put the one you
-  want in `.dev.vars` as `CLOUDFLARE_ACCOUNT_ID` — it's on the right-hand side of the
-  dashboard overview — or wrangler won't know which to deploy to.
+`npm run setup` in step 3 prints the hostname it read from the route's `pattern` — you'll
+paste it into Meta in step 4. To run your own instance, change that pattern, and the
+allow-lists below, to yours.
 
-`npm run setup` in step 3 prints the hostname it deployed to — you'll paste that into
-Meta in step 4.
+#### Locking it down
 
-**Using your own domain instead.** Uncomment the `routes` block in `wrangler.jsonc` and
-point it at a hostname on a Cloudflare zone you control. Worth doing eventually: tracked
-links are sent in DMs, and a `workers.dev` URL reads like a link shortener to the person
-receiving it. It isn't needed to get running.
+Three plain variables in `wrangler.jsonc`. Changing them needs a redeploy, so a stolen
+dashboard password can't change them:
+
+| Variable | Effect |
+|---|---|
+| `ALLOWED_IG_USERNAMES` | Only these Instagram accounts can be connected. Empty means none. |
+| `ALLOWED_LINK_DOMAINS` | DM links may point only at these domains (each also allows its `www.` host), https only. Checked when a campaign is saved and again before every send. Empty means no links. |
+| `SITE_PRIVACY_URL` | Your main privacy policy, linked from `/privacy` and `/data-deletion`. Empty means no link. |
 
 ### 2. Meta app — with Claude in Chrome
 
@@ -157,69 +165,45 @@ guessing — Meta changes this dashboard often.
    the pre-filled email so I can confirm or change it. Note that Meta rejects app
    names containing "Instagram", "Insta", "Gram", "Face", "Book", or "Meta".
 
-3. The next screen is "Use cases", with about 20 options. Choose "Manage messaging &
-   content on Instagram" — described as "Publish posts, share stories, respond to
-   comments, answer direct messages and more with the Instagram API." Match on the
-   meaning, not the exact characters; Meta's wording drifts between "&" and "and".
-   It's the only Instagram messaging/content option, so if you find exactly one, that's
-   it. Do NOT pick "Create & manage ads with Marketing API" or "Authenticate and
-   request data from users with Facebook Login" — both produce a different OAuth flow
-   this project cannot use. This use case advertises publishing too; that's fine, we
-   just won't use that half.
+3. The next screen is "Use cases". Choose "Manage messaging & content on Instagram".
+   Match on the meaning, not the exact characters. Do NOT pick "Create & manage ads
+   with Marketing API" or "Authenticate and request data from users with Facebook
+   Login". We won't use the publishing half of this use case.
 
-4. You may hit a screen asking "Which business portfolio do you want to connect to
-   this app?" Choose "I don't want to connect a business portfolio yet." Connecting
-   one is only required for Tech Providers serving other businesses, or for apps
-   accessing data the developer doesn't own — neither applies here, and it can be
-   attached later if that ever changes.
+4. If asked "Which business portfolio do you want to connect to this app?", connect my
+   business portfolio. Ask me which one. Unified login needs it.
 
-5. After it's created, open the Instagram product from the sidebar and find the
-   "API setup with Instagram login" section. Make sure it's the Instagram login
-   section, not Facebook login. Ignore any banner suggesting you switch to
-   Facebook login for hashtags and insights — we don't need either.
+5. Open the Instagram product from the sidebar → "API setup with Unified login" →
+   create a configuration. Permissions: ONLY instagram_basic,
+   instagram_manage_comments and instagram_manage_messages (add
+   instagram_manage_insights only if I want post stats). Remove ads_management,
+   ads_read and instagram_content_publish if they are pre-selected. No ad account.
+   Leave the redirect URL empty. Ask me before saving.
 
-6. IMPORTANT — this panel has its OWN app ID and app secret, auto-generated and
-   DIFFERENT from the ones in App settings → Basic. Meta also auto-names this
-   nested identity (e.g. "Freeply-IG"). This is not a second app; it's a second
-   credential pair inside the same app. Tell me the "Instagram app ID" shown here,
-   and confirm you can see an "Instagram app secret" field, but do NOT reveal it.
+6. App roles → add my Instagram account(s) as **Instagram Testers**. Ask me for the
+   usernames. I then accept each invite inside the Instagram app (Settings → Apps
+   and websites → Tester invites).
 
-7. The panel lists the permissions it needs — typically instagram_business_basic,
-   instagram_business_manage_comments, and instagram_business_manage_messages.
-   Leave whatever it adds by default, and make sure
-   instagram_business_manage_insights is among them — Freeply's authorize URL asks
-   for it unconditionally, so an app that doesn't declare it hands back a token
-   missing a scope the code expects. Tell me if the panel won't let you add it. Do
-   NOT add instagram_business_content_publish — Freeply doesn't post.
+7. Do NOT generate the access tokens yet ("Generate access tokens" step). I do that
+   myself after the deploy and paste each token straight into the Freeply dashboard.
 
-8. Go to the Roles tab and add my Instagram account as an Instagram Tester. Ask me
-   for the username. This must happen BEFORE generating any access token.
+8. Go to App settings → Basic and tell me the Meta App ID. Do not click "Show" on the
+   App Secret and do not read it back to me — just confirm you're on the page.
 
-9. Go to App settings → Basic and tell me the Meta App ID. Do not click "Show" on
-   the App Secret and do not read it back to me — just confirm you're on the page.
-
-10. You'll see a step saying app review is required before accessing live data.
-    Ignore it. That's for serving accounts you don't own. Accounts added as
-    testers work under Standard Access with no review.
-
-Then stop and report both app IDs. I'll handle the two secrets myself and deploy,
-then come back with a second set of instructions for the webhook.
+Then stop and report the Meta App ID. I'll handle the secret and the token myself and
+deploy, then come back with a second set of instructions for the webhook.
 ```
 
-Then, on each Instagram account, accept the tester invite:
-**Instagram → Settings → Website permissions → Tester invites.**
+Your Instagram account has to be reachable from the business portfolio; the account
+must also be on `ALLOWED_IG_USERNAMES` in `wrangler.jsonc` before it can be connected.
 
-Keep the Instagram pair somewhere for a minute — they go into `.dev.vars`, which
-step 3 creates. You copy them yourself, so they never pass through a model's context:
+Copy the secret yourself, so it never passes through a model's context:
 
 | `.dev.vars` key | Where it comes from | |
 |---|---|---|
-| `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET` | Instagram product → API setup with Instagram login | **required** |
-| `META_APP_ID` / `META_APP_SECRET` | App settings → Basic | optional |
-
-The Meta pair is optional because nothing in `src/` reads it — Instagram Business Login
-runs entirely on the Instagram pair, and the app secret Meta signs webhooks with is the
-Instagram one. Grab them if you like; setup won't wait for them.
+| `META_APP_SECRET` | App settings → Basic | **required** — Meta signs webhooks with it |
+| `META_APP_ID` | App settings → Basic | optional — the Worker doesn't read it |
+| `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET` | Instagram product → API setup with Instagram login | optional — only for the old connect flow, which new Meta apps no longer get |
 
 ### 3. Secrets and deploy
 
@@ -233,9 +217,9 @@ the file. They're never printed, so nothing lands in your scrollback or an agent
 transcript. Re-running it never overwrites a value that's already set, so it can't
 orphan tokens already encrypted under your current key.
 
-Then open `.dev.vars` and fill in the five it can't know: the two ID/secret pairs from
-step 2, and `OPERATOR_EMAIL` — your contact address, shown on the `/privacy` and
-`/data-deletion` pages Meta requires. Run `npm run init` again to see what's outstanding.
+Then open `.dev.vars` and fill in the two it can't know: `META_APP_SECRET` from step 2,
+and `OPERATOR_EMAIL` — your contact address, shown on the `/privacy` and
+`/data-deletion` pages Meta requires. `META_APP_ID` is optional. Run `npm run init` again to see what's outstanding.
 
 `.dev.vars` is gitignored and is the single source of truth. One command creates the
 database, applies migrations, deploys, and pushes every secret:
@@ -268,62 +252,33 @@ Back to the Meta app dashboard for Freeply. Now configure the webhook.
    "messaging_postbacks" — those carry story replies and Ice Breaker taps. Comments
    alone is enough if you only want comment-to-DM.
 
-5. Now open Instagram product → API setup with Instagram login → "Business login
-   settings", and fill in all three URLs. Instagram refuses any OAuth attempt whose
-   redirect isn't listed here, so skipping this makes "Connect an account" fail with
-   an error that looks nothing like its cause:
-
-   - OAuth redirect URI: https://YOUR-HOSTNAME/auth/callback
-   - Deauthorize callback URL: https://YOUR-HOSTNAME/data-deletion
-   - Data deletion request URL: https://YOUR-HOSTNAME/data-deletion
-
-   Save, and read the redirect URI back to me so I can check it character for
-   character — a trailing slash is enough to break it.
-
-6. Now switch the app from Development to Live using the toggle at the top of the
+5. Now switch the app from Development to Live using the toggle at the top of the
    dashboard. This is critical: in Development mode, real comments never reach the
    webhook and only the dashboard's Test button does anything. Skipping this makes a
    working integration look completely broken.
 
-7. Confirm the app shows Live and the comments subscription is active.
+6. Confirm the app shows Live and the comments subscription is active.
 ```
 
-Replace `YOUR-HOSTNAME` with your deployed hostname first.
+Replace `YOUR-HOSTNAME` with `dm.thehighzonelab.com` (the route in `wrangler.jsonc`) first.
 
 ### 5. Connect an account
 
-Sign in to the dashboard and use **Connect an Instagram account**. The OAuth flow
-exchanges the code for a long-lived token, subscribes the account to comment webhooks,
-and stores the token encrypted in D1 — no copy-pasting tokens, no env var per account.
+Sign in to the dashboard, open **Settings**, paste the system-user token from step 2 into
+**Add account**, and submit. Freeply looks up which Instagram accounts the token can
+reach, refuses any not on `ALLOWED_IG_USERNAMES`, subscribes the rest to comment
+webhooks, and stores the token encrypted in D1. Pasting a fresh token for a connected
+account replaces it and keeps its campaigns.
 
-If Instagram blocks web login for an account — common on new ones — open the dashboard
-on a phone where the session already works. Same flow, and it goes through.
+Token types are told apart by prefix. `EAA…` system-user tokens go to
+`graph.facebook.com` and never expire, so nothing refreshes them. Old-style `IG…` tokens
+still go to `graph.instagram.com` and are still refreshed by the daily cron.
 
-If you'd rather generate a token by hand in the Meta dashboard first, that path still
-exists; use this third prompt:
-
-```
-Back to the Meta app dashboard for Freeply. I need to generate an Instagram
-access token.
-
-1. Go to the Roles tab and confirm my Instagram account is listed as an
-   "Instagram Tester" — not a regular Tester, the Instagram-specific role. If it
-   isn't there, ask me for the username and add it.
-
-2. Tell me to accept the invite on the Instagram side before continuing. It's in
-   the Instagram app under Settings → Apps and websites → Tester invites (older
-   versions call it "Website permissions"). Wait for me to confirm I've accepted.
-   Token generation fails with an unhelpful error if the invite is still pending.
-
-3. Go to Instagram → API setup with Instagram login → section 2, "Generate access
-   tokens", and start adding the account. An Instagram login popup will open.
-
-4. Stop when the popup appears. I'll log in and authorize myself — don't enter
-   credentials on my behalf.
-
-5. Once the token is displayed, do NOT read it back to me or copy it anywhere.
-   Just tell me it's ready and I'll copy it myself.
-```
+The original Instagram-login OAuth flow is still in the code, behind the small "Connect
+with Instagram login instead" link under the form. It isn't the default and needs
+`INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET` and a redirect URI
+(`https://YOUR-HOSTNAME/auth/callback`) registered in the Meta app, which new Meta apps
+no longer offer.
 
 ### 6. Confirm it's alive
 
@@ -347,11 +302,13 @@ are two different claims, and only the second one counts.
 
 Every line here cost at least an hour to find.
 
-**Your app has two app secrets, and webhooks are signed with the second one.** Adding
-the Instagram product auto-provisions a *nested* Instagram identity with its own app ID
-and secret, separate from App settings → Basic. Meta's docs only ever say "your app's
-App Secret." Sign with the wrong one and every webhook 403s. The Instagram app ID is
-also the OAuth `client_id` for Business Login; the Meta one is not.
+**Which app secret signs webhooks depends on the login flow.** Under Unified login, Meta
+signs with the app secret from App settings → Basic (`META_APP_SECRET`). The original
+Instagram-login flow auto-provisions a *nested* Instagram identity with its own app ID
+and secret, and signs with that one (`INSTAGRAM_APP_SECRET`). Meta's docs only ever say
+"your app's App Secret." The Worker accepts a signature from either secret that is set,
+never an empty one. The Instagram app ID is also the OAuth `client_id` for the old
+Business Login flow; the Meta one is not.
 
 **The signature covers the raw request bytes.** Parse the body to JSON, re-serialize it,
 and the digest changes — every webhook fails with nothing in the logs to explain it.
@@ -393,11 +350,13 @@ Setup, before anything is running:
 
 | Symptom | Cause |
 |---|---|
-| `npm run setup` fails at the deploy, mentioning a subdomain | The Cloudflare account has no workers.dev subdomain. Register it at dash.cloudflare.com → Compute (Workers & Pages), then re-run |
+| `npm run setup` fails at the deploy | The `routes` hostname in `wrangler.jsonc` must be on a zone in the Cloudflare account you're deploying to. There is no workers.dev fallback: `workers_dev` is off |
 | Deploy fails with "more than one account" | Your login sees several Cloudflare accounts. Set `CLOUDFLARE_ACCOUNT_ID` in `.dev.vars` and re-run |
-| `npm run setup` says a value is "still the example value" | It's unedited in `.dev.vars`. `npm run init` fills the three generated ones; the Instagram pair and `OPERATOR_EMAIL` are yours |
-| Connect an account → Instagram shows "Invalid redirect_uri" | `https://YOUR-HOSTNAME/auth/callback` isn't registered under Instagram → API setup with Instagram login → Business login settings. Step 4, item 5 |
-| Connect an account → "Invalid platform app" | Same panel: the app's Business login settings are incomplete |
+| `npm run setup` says a value is "still the example value" | It's unedited in `.dev.vars`. `npm run init` fills the three generated ones; `META_APP_SECRET` and `OPERATOR_EMAIL` are yours |
+| Settings → Add account says "Could not connect" | The token is wrong, expired, or the account isn't in the app's Unified login configuration |
+| Settings → Add account says the account "is not on the allowed list" | Add the username to `ALLOWED_IG_USERNAMES` in `wrangler.jsonc` and redeploy |
+| A campaign won't save, or a DM isn't sent, because of a link | The URL's domain isn't in `ALLOWED_LINK_DOMAINS` (https only, apex and `www.` only) |
+| Old Instagram-login flow: "Invalid redirect_uri" | `https://YOUR-HOSTNAME/auth/callback` isn't registered under Instagram → API setup with Instagram login → Business login settings |
 | `npm run dev` exits immediately | Node older than 22, or a non-function export added to `src/index.ts` — workerd refuses to mount one |
 
 Running:
@@ -407,13 +366,13 @@ Running:
 | Webhook never fires on real comments | App still in Development mode — it must be published/Live |
 | Verification fails when saving callback URL | `META_VERIFY_TOKEN` doesn't match the dashboard |
 | Every webhook returns 403 | Signature computed over re-serialized JSON, not raw bytes |
-| Webhooks 403 despite a correct secret | Meta signs with the **Instagram** app secret, not the Meta one. Check `INSTAGRAM_APP_SECRET` in `.dev.vars`. |
+| Webhooks 403 despite a correct secret | Check `META_APP_SECRET` in `.dev.vars` is the one from App settings → Basic. Apps on the old Instagram-login flow sign with `INSTAGRAM_APP_SECRET` instead |
 | OAuth flow rejects scopes | Wrong use case chosen at app creation |
-| OAuth `client_id` rejected | You used the Meta app ID; Business Login wants the **Instagram** app ID |
-| Can't generate an access token | Instagram Tester role not assigned, or the invite not yet accepted in the Instagram app |
+| Old flow: OAuth `client_id` rejected | You used the Meta app ID; Business Login wants the **Instagram** app ID |
+| Can't generate an access token | The account isn't an Instagram Tester on the app yet, or its invite wasn't accepted in the Instagram app |
 | Can't add Instagram account | Account is personal, not Business or Creator |
 | Account authorized but no webhooks arrive | OAuth doesn't subscribe. Check `GET /{ig-user-id}/subscribed_apps`; `/auth/callback` now does this automatically |
-| `IGApiException 10: Application does not have permission` | Token lacks `instagram_business_manage_messages`. Required for private replies despite the docs |
+| `IGApiException 10: Application does not have permission` | Token lacks `instagram_manage_messages` (Unified login; `instagram_business_manage_messages` on the old Instagram login). Required for private replies despite the docs |
 | Nothing routes to the right account | Match on `user_id` (`17841…`), not the app-scoped `id`. Both come back from `/me` |
 | Campaign never fires and nothing is wrong with it | Another active campaign shadows it — same account, keyword, and scope. The dashboard flags this |
 | 1101 right after a deploy adding a DO method | The warm Durable Object is still on old code. Retry once it cycles |
@@ -473,9 +432,10 @@ suite, and their cron triggers have been running since 25 July 2026 — but not 
 failure paths they exist for has actually occurred. Read them as written and tested, not
 as proven. In particular:
 
-- **Token refresh has never actually renewed a token.** Until you deploy and a cron runs,
-  an account still stops working ~60 days after you connect it. The dashboard shows the
-  countdown either way.
+- **Token refresh has never actually renewed a token.** It only applies to old-style
+  `IG…` tokens, which stop working ~60 days after connecting unless a cron renews them.
+  `EAA…` system-user tokens never expire and are never refreshed. The dashboard shows
+  the countdown either way.
 - **Reconciliation has never recovered a real dropped webhook.** The polling, the 7-day
   cutoff and the dedupe on replay are all there and tested; the case they exist for has
   only ever been simulated.
@@ -514,12 +474,12 @@ The local database is a separate SQLite file under `.wrangler/`, untouched by an
 remote. `npm run dev` applies migrations to it on every start — without that the Worker
 comes up against a database with no tables and 500s on its own dashboard.
 
-Exercise the webhook without involving Meta. Note the secret: the Worker verifies against
-`INSTAGRAM_APP_SECRET`, because that's the one Meta signs with.
+Exercise the webhook without involving Meta. Sign with `META_APP_SECRET`, which is what
+Meta signs with under Unified login (`INSTAGRAM_APP_SECRET` is also accepted, if set).
 
 ```bash
 BODY='{"object":"instagram","entry":[{"id":"178414","changes":[{"field":"comments","value":{"id":"18000","text":"LINK please","media":{"id":"17900"},"from":{"id":"78000","username":"someuser"}}}]}]}'
-SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$(grep INSTAGRAM_APP_SECRET .dev.vars | cut -d'"' -f2)" | sed 's/^.*= //')
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$(grep META_APP_SECRET .dev.vars | cut -d'"' -f2)" | sed 's/^.*= //')
 curl -s -X POST http://127.0.0.1:8787/webhook \
   -H "content-type: application/json" \
   -H "x-hub-signature-256: sha256=$SIG" -d "$BODY"
@@ -530,7 +490,7 @@ state: dashboard → **Settings** → *Reset dedupe for @account*. It forgets wh
 messaged; it does not resend anything.
 
 ```bash
-npm test        # 161 tests against workerd, with a real D1 and Durable Object
+npm test        # 279 tests against workerd, with a real D1 and Durable Object
 npm run typecheck
 ```
 
@@ -547,6 +507,14 @@ opposite of what most people expect.
 A send that's mid-retry has no row in `sends` yet — its outcome isn't known. That's why
 reconciliation asks the Durable Object what's still pending instead of trusting the log;
 without it, a message on its way would be counted as missed and replayed.
+
+**Privacy and hardening.** The send log (D1 `sends`) and the dedupe records are kept for
+30 days, then deleted. Worker logs carry ids and outcomes, never message text or
+usernames. HTML pages are served with a CSP and the other security headers, and every
+response carries `X-Content-Type-Options: nosniff`.
+
+`scripts/token.mjs` prints a decrypted access token, a live credential. It's a debugging
+aid: pipe it, never paste it where it will be recorded, and never run it in production.
 
 `npm run setup` writes two local edits into `wrangler.jsonc`: your D1 `database_id` and
 your `OPERATOR_EMAIL`. Both are correct for you and wrong for everyone else — keep them

@@ -5,6 +5,12 @@ Object per connected account, no runtime dependencies. It runs Instagram account
 operator owns — that single-tenant scope is what keeps it out of Meta App Review, and
 it is not a limitation to design around.
 
+This fork uses the Meta app's **API setup with Unified login**: a business portfolio and
+system-user tokens that never expire, called on `graph.facebook.com`. It is served only
+on the custom-domain route in `wrangler.jsonc` (`dm.thehighzonelab.com`; `workers_dev`
+and `preview_urls` are off), and only the accounts in `ALLOWED_IG_USERNAMES` and the link
+domains in `ALLOWED_LINK_DOMAINS` are accepted.
+
 Two jobs arrive at this repo. Read the one you've been given:
 
 - **[Set it up for me](#setting-it-up)** — the operator has cloned this and wants it
@@ -17,13 +23,15 @@ Two jobs arrive at this repo. Read the one you've been given:
 
 **1. Never read or print a secret.** No `cat .dev.vars`, no `grep` against it, no
 reading it "just to check". If you need to know whether a value is set, run
-`npm run init` — it reports names and character counts and nothing else. The Instagram
-credentials go from the operator's screen into their file without passing through your
-context, and that property is worth more than the convenience of holding them.
+`npm run init` — it reports names and character counts and nothing else. The Meta
+secret and the system-user token go from the operator's screen into their file or the
+dashboard without passing through your context, and that property is worth more than the
+convenience of holding them. `scripts/token.mjs` prints a decrypted access token: never
+run it, and never in production.
 
 The line is whether a value reaches your context, not whether a command touches the
 file. Piping a secret straight into another program without printing it — the way the
-README's local webhook test feeds `INSTAGRAM_APP_SECRET` to `openssl` inside a
+README's local webhook test feeds `META_APP_SECRET` to `openssl` inside a
 `$(…)` — is fine. Anything whose output you would end up reading is not.
 
 **2. Never commit `.dev.vars`, and check `git diff` before every commit.**
@@ -63,17 +71,14 @@ If `wrangler whoami` fails, the operator runs `npx wrangler login` themselves �
 opens a browser. Suggest they type `! npx wrangler login` so the output lands in the
 session.
 
-Two things about that account will stop the deploy in phase 3 if they aren't sorted
-now, and both fail in a way that reads like a broken script rather than a missing
-prerequisite:
-
-- **More than one Cloudflare account on the login.** `wrangler whoami` prints them. If
-  there's more than one, wrangler can't choose, and in a non-interactive shell — which
-  is what you are — it doesn't even prompt. Have them put the account id in `.dev.vars`
-  as `CLOUDFLARE_ACCOUNT_ID`; it's on the right of the Cloudflare dashboard overview.
-- **No workers.dev subdomain registered.** A brand-new Cloudflare account has none, and
-  registering it is an interactive prompt you can't answer. They register it once at
-  dash.cloudflare.com → Compute (Workers &amp; Pages).
+One thing about that account will stop the deploy in phase 3 if it isn't sorted now, and
+it fails in a way that reads like a broken script rather than a missing prerequisite:
+**more than one Cloudflare account on the login.** `wrangler whoami` prints them. If
+there's more than one, wrangler can't choose, and in a non-interactive shell — which is
+what you are — it doesn't even prompt. Have them put the account id in `.dev.vars` as
+`CLOUDFLARE_ACCOUNT_ID`; it's on the right of the Cloudflare dashboard overview. The
+hostname in the `routes` pattern must also be on a zone in that account; there is no
+workers.dev fallback.
 
 Then ask them one question, and don't move until it's answered: **is the Instagram
 account a professional account — Business or Creator?** A personal account cannot work,
@@ -95,49 +100,54 @@ open. It's reproduced from README step 2 — if you edit it, edit it there too.
 > guessing — Meta changes this dashboard often.
 >
 > 1. Go to https://developers.facebook.com/apps and start creating a new app.
-> 2. The first screen is "App details" — an App name (30 char limit) and a pre-filled
->    contact email. Ask me for the name, and show me the email so I can confirm it.
->    Meta rejects names containing "Instagram", "Insta", "Gram", "Face", "Book", "Meta".
-> 3. Next is "Use cases". Choose **"Manage messaging & content on Instagram"**. Match on
->    meaning, not exact characters. Do NOT pick the Marketing API or Facebook Login
->    options — both produce an OAuth flow this project cannot use.
-> 4. If asked about a business portfolio, choose "I don't want to connect a business
->    portfolio yet."
-> 5. Open the Instagram product → **"API setup with Instagram login"**. Not Facebook
->    login. Ignore any banner suggesting you switch.
-> 6. IMPORTANT — this panel has its OWN app ID and secret, different from App settings →
->    Basic. Tell me the "Instagram app ID" and confirm you can see an "Instagram app
->    secret" field, but do NOT reveal the secret.
-> 7. Leave the default permissions (instagram_business_basic,
->    instagram_business_manage_comments, instagram_business_manage_messages) and make
->    sure instagram_business_manage_insights is there too — it's requested
->    unconditionally, so leaving it out yields a token missing a scope the code asks
->    for. Tell me if the panel won't let you add it. Do NOT add
->    instagram_business_content_publish.
-> 8. Roles tab → add my Instagram account as an **Instagram Tester**. Ask me for the
->    username. This must happen before any token is generated.
-> 9. App settings → Basic: tell me the Meta App ID. Do not click "Show" on the secret.
-> 10. Ignore any prompt that app review is required. Tester accounts work under
->     Standard Access.
 >
-> Then stop and report both app IDs. I'll handle the two secrets myself.
+> 2. The first screen is "App details". It asks for an App name (30 char limit) and
+>    pre-fills an App contact email. Ask me for the name before typing it, and show me
+>    the pre-filled email so I can confirm or change it. Note that Meta rejects app
+>    names containing "Instagram", "Insta", "Gram", "Face", "Book", or "Meta".
+>
+> 3. The next screen is "Use cases". Choose "Manage messaging & content on Instagram".
+>    Match on the meaning, not the exact characters. Do NOT pick "Create & manage ads
+>    with Marketing API" or "Authenticate and request data from users with Facebook
+>    Login". We won't use the publishing half of this use case.
+>
+> 4. If asked "Which business portfolio do you want to connect to this app?", connect my
+>    business portfolio. Ask me which one. Unified login needs it.
+>
+> 5. Open the Instagram product from the sidebar → "API setup with Unified login" →
+>    create a configuration. Permissions: ONLY instagram_basic,
+>    instagram_manage_comments and instagram_manage_messages (add
+>    instagram_manage_insights only if I want post stats). Remove ads_management,
+>    ads_read and instagram_content_publish if they are pre-selected. No ad account.
+>    Leave the redirect URL empty. Ask me before saving.
+>
+> 6. App roles → add my Instagram account(s) as **Instagram Testers**. Ask me for the
+>    usernames. I then accept each invite inside the Instagram app (Settings → Apps
+>    and websites → Tester invites).
+>
+> 7. Do NOT generate the access tokens yet ("Generate access tokens" step). I do that
+>    myself after the deploy and paste each token straight into the Freeply dashboard.
+>
+> 8. Go to App settings → Basic and tell me the Meta App ID. Do not click "Show" on the
+>    App Secret and do not read it back to me — just confirm you're on the page.
+>
+> Then stop and report the Meta App ID. I'll handle the secret and the token myself and
+> deploy, then come back with a second set of instructions for the webhook.
 
-Two things you must then confirm with them:
+Then confirm with them:
 
-- They accepted the tester invite **inside the Instagram app**: Settings → Website
-  permissions (or Apps and websites) → Tester invites. Token generation fails with an
-  unhelpful error while it's pending.
-- They have the **Instagram** app ID and secret — the pair from the "API setup with
-  Instagram login" panel, not the pair in App settings → Basic. Only the Instagram pair
-  is used: it's the OAuth `client_id` and the secret Meta signs webhooks with. Mixing
-  the two up produces the two ugliest failures in this project — every webhook 403ing,
-  and OAuth rejecting the `client_id` — so if they're unsure which they copied, have
-  them check before moving on. The Meta pair is optional and nothing reads it.
+- Their Instagram account is on `ALLOWED_IG_USERNAMES` in `wrangler.jsonc`; otherwise
+  Add account refuses it.
+- They have the **Meta** app secret from App settings → Basic. It's the secret Meta
+  signs webhooks with (`META_APP_SECRET`). The system-user token is separate and goes
+  into the dashboard in phase 5, not `.dev.vars`. The Meta app ID is optional and nothing
+  reads it; `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET` are only for the old
+  Instagram-login flow.
 
 ### Phase 2 — Local config
 
 ```bash
-npm install
+npm ci --ignore-scripts
 npm run init
 ```
 
@@ -145,10 +155,10 @@ npm run init
 and `DASHBOARD_PASSWORD` directly into it, printing only names and lengths. It never
 overwrites a value that's already set, so re-running it can't orphan stored tokens.
 
-Then the operator edits `.dev.vars` themselves and fills in three things:
-`INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` from phase 1, and `OPERATOR_EMAIL` — their
-contact address, which appears on the `/privacy` and `/data-deletion` pages Meta
-requires. Tell them which three; don't offer to type them in for them, and don't ask
+Then the operator edits `.dev.vars` themselves and fills in two things:
+`META_APP_SECRET` from phase 1, and `OPERATOR_EMAIL` — their contact address, which
+appears on the `/privacy` and `/data-deletion` pages Meta requires. Tell them which two;
+don't offer to type them in for them, and don't ask
 them to paste the values to you.
 
 Re-run `npm run init` to see what's still outstanding. It prints `todo` or `ok` per key.
@@ -164,7 +174,8 @@ npm run setup
 One command that creates the D1 database if it doesn't exist, writes its id into
 `wrangler.jsonc`, applies every migration, deploys the Worker, and pushes each secret.
 It refuses to touch Cloudflare while any value is still the example's, and prints the
-deployed hostname at the end. Note that hostname — the next two phases need it.
+hostname it read from the `routes` pattern at the end. Note it — the next two phases
+need it.
 
 If it fails, read the failure before re-running. It's safe to re-run: every step checks
 current state first.
@@ -182,37 +193,27 @@ Second Chrome prompt. Substitute the real hostname before handing it over.
 >    error — it's almost always a verify-token mismatch.
 > 4. Subscribe to the **comments** field. Also subscribe to **messages** and
 >    **messaging_postbacks** if you want story replies and Ice Breakers to work.
-> 5. Open Instagram product → API setup with Instagram login → **Business login
->    settings** and fill in all three URLs:
->    - OAuth redirect URI: `https://YOUR-HOSTNAME/auth/callback`
->    - Deauthorize callback URL: `https://YOUR-HOSTNAME/data-deletion`
->    - Data deletion request URL: `https://YOUR-HOSTNAME/data-deletion`
->
->    Save, then read the redirect URI back to me exactly as saved.
-> 6. Switch the app from Development to **Live** using the toggle at the top. This is
+> 5. Switch the app from Development to **Live** using the toggle at the top. This is
 >    critical: in Development mode real comments never reach the webhook and only the
 >    dashboard's Test button does anything.
-> 7. Confirm the app shows Live and the subscription is active.
+> 6. Confirm the app shows Live and the subscription is active.
 
 The verify token is the `META_VERIFY_TOKEN` line in their `.dev.vars`. They read it and
 paste it — you don't.
 
-Two things here decide whether phase 5 works at all:
-
-- **The OAuth redirect URI.** Instagram rejects any authorization whose redirect isn't
-  registered, and the error it shows says nothing useful. If "Connect an account" fails
-  in the next phase, this is the first thing to re-check.
-- **The Live toggle.** The single most common reason a correct setup looks broken.
-  Confirm it explicitly rather than assuming.
+**The Live toggle** is the single most common reason a correct setup looks broken.
+Confirm it explicitly rather than assuming. The webhook callback is
+`https://<that host>/webhook`.
 
 ### Phase 5 — Connect the account
 
-Open `https://YOUR-HOSTNAME/`, sign in with `DASHBOARD_PASSWORD`, and use **Connect an
-Instagram account**. The OAuth callback exchanges the code for a long-lived token,
-subscribes the account to webhooks, and stores the token encrypted in D1.
-
-If Instagram blocks web login — common on newer accounts — they open the same dashboard
-URL on a phone where the session already works.
+Open `https://YOUR-HOSTNAME/`, sign in with `DASHBOARD_PASSWORD`, go to **Settings**, and
+paste the system-user token into **Add account**. The token is checked against
+`ALLOWED_IG_USERNAMES`, the account is subscribed to webhooks, and the token is stored
+encrypted in D1. `EAA…` tokens use `graph.facebook.com` and never expire or refresh;
+old-style `IG…` tokens use `graph.instagram.com` and are refreshed daily. The original
+Instagram-login OAuth flow is still in the code behind the small "Connect with Instagram
+login instead" link, but it isn't the default.
 
 ### Phase 6 — Prove it works
 
@@ -225,7 +226,7 @@ npm run tail
 
 Have them comment the keyword on that post from a **different** Instagram account than
 the one connected. Comments made by the connected account are skipped deliberately
-(`src/index.ts:588` — you'll see `skip: comment is from the connected account` in the
+(`src/index.ts` — you'll see `skip: comment is from the connected account` in the
 tail), so a self-test looks identical to a dead integration. This trips people
 constantly; say it before they test, not after.
 
@@ -243,7 +244,7 @@ Don't report success until a DM has landed in a real inbox.
 ## Working on the code
 
 ```bash
-npm test            # 161 tests, workerd + real D1 + a real Durable Object
+npm test            # 279 tests, workerd + real D1 + a real Durable Object
 npm run typecheck
 ```
 
@@ -261,7 +262,9 @@ in review if you don't already know:
 
 - The webhook signature is computed over the **raw request bytes**. Parse to JSON and
   re-serialize and every delivery 403s with nothing in the logs to explain it.
-- Meta signs webhooks with the **Instagram** app secret, not the Meta one.
+- Webhook secrets differ by flow: Unified login is signed with the **Meta** app secret
+  (`META_APP_SECRET`), the old Instagram-login flow with `INSTAGRAM_APP_SECRET`. The
+  Worker accepts either if set, never an empty one.
 - Dedupe lives in the **Durable Object**, not D1. D1 is eventually consistent across
   regions and would let a duplicate through when someone comments twice in three
   seconds. Clearing the send log therefore does not let anyone be messaged again — that
@@ -269,6 +272,11 @@ in review if you don't already know:
 - An account has two IDs. Webhooks and the messages endpoint use the Instagram Business
   `user_id` (the `17841…` form), not the app-scoped `id`. Match the wrong one and
   nothing routes, quietly.
+
+**Privacy and hardening.** The `sends` table and the dedupe records are kept 30 days.
+Logs carry ids and outcomes, never message text or usernames (`lean-logs.test.ts`).
+HTML pages get a CSP and the other security headers, and every response gets
+`X-Content-Type-Options: nosniff`. Link domains are checked on save and before each send.
 
 **Migrations** are numbered and additive: add `migrations/NNNN_name.sql`, never edit one
 that has been applied. `npm run setup` applies them.
@@ -295,10 +303,11 @@ it, in order:
 
 1. **App still in Development mode.** Real comments never arrive. Looks identical to a
    broken integration.
-2. **Wrong app secret.** Signed with the Meta secret instead of the Instagram one, so
+2. **Wrong app secret.** `META_APP_SECRET` isn't the secret from App settings → Basic, so
    every webhook 403s.
-3. **Account authorized but never subscribed.** OAuth alone doesn't subscribe an account
-   to webhooks; `/auth/callback` does it, but a hand-built token skips it. Check
+3. **Account authorized but never subscribed.** Authorizing alone doesn't subscribe an
+   account to webhooks; Add account and `/auth/callback` do it, but a hand-built token
+   skips it. Check
    `GET /{ig-user-id}/subscribed_apps` — not `/{app-id}/subscriptions`, which returns an
    empty array even when everything is correct.
 
