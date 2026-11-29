@@ -517,7 +517,11 @@ function verifySubscription(url: URL, env: Env): Response {
   const token = url.searchParams.get("hub.verify_token");
   const challenge = url.searchParams.get("hub.challenge");
 
-  if (mode === "subscribe" && token === env.META_VERIFY_TOKEN && challenge) {
+  // Constant-time so the token can't be guessed byte by byte; the empty check keeps an
+  // unset secret from matching an empty ?hub.verify_token=.
+  const tokenOk =
+    !!env.META_VERIFY_TOKEN && token !== null && constantTimeEqual(token, env.META_VERIFY_TOKEN);
+  if (mode === "subscribe" && tokenOk && challenge) {
     return new Response(challenge, { headers: { "content-type": "text/plain" } });
   }
   return new Response("forbidden", { status: 403 });

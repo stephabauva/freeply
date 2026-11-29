@@ -155,4 +155,23 @@ describe("GET /webhook subscription check", () => {
     ).toBe(403);
     expect((await get("hub.mode=subscribe&hub.challenge=1158201444")).status).toBe(403);
   });
+
+  it("refuses wrong tokens of the same and of a different length", async () => {
+    const good = FIXTURE_SECRETS.META_VERIFY_TOKEN;
+    const sameLength = `${good.slice(0, -1)}${good.endsWith("x") ? "y" : "x"}`;
+    for (const token of [sameLength, `${good}x`, good.slice(0, -1)]) {
+      const response = await get(`hub.mode=subscribe&hub.verify_token=${token}&hub.challenge=1`);
+      expect(response.status).toBe(403);
+    }
+  });
+
+  it("refuses an empty verify token", async () => {
+    expect((await get("hub.mode=subscribe&hub.verify_token=&hub.challenge=1")).status).toBe(403);
+  });
+
+  it("refuses a correct token without mode=subscribe", async () => {
+    const token = `hub.verify_token=${FIXTURE_SECRETS.META_VERIFY_TOKEN}&hub.challenge=1`;
+    expect((await get(token)).status).toBe(403);
+    expect((await get(`hub.mode=unsubscribe&${token}`)).status).toBe(403);
+  });
 });
